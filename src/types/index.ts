@@ -1,7 +1,19 @@
 export type {
+  AccountSessionState,
+  BusinessProfile,
+  BusinessProperty,
+  CustomerProfile,
+  HostBookingRecord,
+  OwnerParkingListing,
+  OwnerProfile,
+  RolePermissionSet,
+  UserAccount,
+  UserRole,
+} from './account';
+export type {
   AuthEntryStatus,
   PlaceholderCustomerSession,
-  Structure07AuthAdapter,
+  Structure07AuthService,
 } from './auth';
 export type {
   AccuracyQuality,

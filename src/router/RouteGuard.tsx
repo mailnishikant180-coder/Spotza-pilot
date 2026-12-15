@@ -10,14 +10,14 @@ interface RouteGuardProps {
 
 /**
  * Authentication-ready route boundary prepared for Structure 07.
- * Redirects unauthenticated users on protected namespaces to the Sign In placeholder screen,
- * while preserving public driver demo accessibility.
+ * Blocks protected Owner / Business Partner / Admin routes when session is not authenticated
+ * (logged-out, new-customer, or expired), while keeping public driver demo accessible.
  */
 export function RouteGuard({ accessLevel, namespace }: RouteGuardProps) {
   const { authStatus } = useAuth();
   void namespace;
 
-  if (accessLevel === 'protected' && authStatus === 'unauthenticated') {
+  if (accessLevel === 'protected' && authStatus !== 'authenticated') {
     return <Navigate to={AUTH_ROUTES.SIGN_IN} replace />;
   }
 

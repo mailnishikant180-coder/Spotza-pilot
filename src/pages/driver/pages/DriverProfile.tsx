@@ -14,6 +14,7 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/src/app/AuthContext';
 import { useRole } from '@/src/app/RoleContext';
+import { RoleSwitcherModal } from '@/src/app/RoleSwitcherModal';
 import {
   Alert,
   Avatar,
@@ -25,17 +26,13 @@ import {
   Divider,
   Modal,
 } from '@/src/components';
-import {
-  AUTH_ROUTES,
-  DRIVER_ROUTES,
-  ROUTE_NAMESPACES,
-} from '@/src/constants/routes';
+import { AUTH_ROUTES, DRIVER_ROUTES } from '@/src/constants/routes';
 import { useDriverState } from '../context/DriverStateContext';
 
 export function DriverProfile() {
   const navigate = useNavigate();
-  const { authStatus, session, signOutPreview } = useAuth();
-  const { switchRole, resetRoleSessionForFreshLaunch } = useRole();
+  const { authStatus, account, customerProfile, signOutPreview } = useAuth();
+  const { resetRoleSessionForFreshLaunch } = useRole();
   const {
     vehicles,
     defaultVehicle,
@@ -48,16 +45,7 @@ export function DriverProfile() {
   const [coveredPreferred, setCoveredPreferred] = useState(false);
   const [isHelpModalOpen, setIsHelpModalOpen] = useState(false);
   const [isSignOutModalOpen, setIsSignOutModalOpen] = useState(false);
-
-  const handleSwitchToHost = () => {
-    switchRole('host');
-    notify(
-      'info',
-      'Switched to Owner / Partner Mode',
-      'Your authenticated preview session, vehicles, saved spots, and bookings remain preserved.'
-    );
-    navigate(ROUTE_NAMESPACES.INDIVIDUAL_OWNER);
-  };
+  const [isRoleModalOpen, setIsRoleModalOpen] = useState(false);
 
   const handleSignOutToAuthEntry = () => {
     setIsSignOutModalOpen(false);
@@ -90,7 +78,7 @@ export function DriverProfile() {
       </div>
 
       <Alert variant="info" title="Structure 07 Authentication Readiness">
-        This profile connects to the placeholder authentication state interface
+        This profile connects to the shared placeholder account interface
         prepared for Structure 07. Real sign-in, OTP verification, and token
         persistence are deferred to Structure 07.
       </Alert>
@@ -101,15 +89,17 @@ export function DriverProfile() {
             header={
               <div className="flex items-center gap-4">
                 <Avatar
-                  name={session?.displayName ?? 'Guest Preview'}
+                  name={customerProfile?.fullName ?? 'Guest Preview'}
                   size="xl"
                 />
                 <div>
                   <h2 className="text-lg font-bold text-[var(--spotza-deep-forest)]">
-                    {session?.displayName ?? 'Unauthenticated Preview'}
+                    {customerProfile?.fullName ?? 'Unauthenticated Preview'}
                   </h2>
                   <p className="text-xs font-medium text-[var(--spotza-secondary-green)]">
-                    SPOTZA Single-Account Preview
+                    {account
+                      ? `Account ID: ${account.accountId}`
+                      : 'SPOTZA Single-Account Preview'}
                   </p>
                 </div>
               </div>
@@ -122,7 +112,7 @@ export function DriverProfile() {
                   aria-hidden="true"
                 />
                 <span className="text-[var(--spotza-text-primary)]">
-                  {session?.emailPlaceholder ?? 'driver.placeholder@spotza.example'}
+                  {account?.emailPlaceholder ?? 'driver.placeholder@spotza.example'}
                 </span>
               </div>
               <div className="flex items-center gap-3">
@@ -131,7 +121,8 @@ export function DriverProfile() {
                   aria-hidden="true"
                 />
                 <span className="tabular-nums text-[var(--spotza-text-secondary)]">
-                  +1 (000) 000-0199 · Contact placeholder
+                  {account?.mobilePlaceholder ?? '+1 (000) 000-0199'} · Contact
+                  placeholder
                 </span>
               </div>
             </div>
@@ -154,8 +145,8 @@ export function DriverProfile() {
             }
           >
             <p className="text-sm leading-relaxed text-[var(--spotza-text-secondary)]">
-              Use both Driver and Owner / Business Partner modes from the same
-              account without signing out. Your vehicles, saved spaces, and
+              Use Driver, Individual Owner, and Business Partner modes from the
+              same account without signing out. Your vehicles, saved spaces, and
               bookings stay preserved.
             </p>
             <div className="mt-4 flex flex-col gap-2.5">
@@ -166,9 +157,9 @@ export function DriverProfile() {
                 leftIcon={
                   <ArrowLeftRight className="h-4 w-4 text-[var(--spotza-emerald)]" />
                 }
-                onClick={handleSwitchToHost}
+                onClick={() => setIsRoleModalOpen(true)}
               >
-                Switch to Owner / Business Partner
+                Switch Role (Owner / Partner)
               </Button>
               <Button
                 variant="outline"
@@ -335,6 +326,11 @@ export function DriverProfile() {
         </div>
       </div>
 
+      <RoleSwitcherModal
+        isOpen={isRoleModalOpen}
+        onClose={() => setIsRoleModalOpen(false)}
+      />
+
       <Modal
         isOpen={isHelpModalOpen}
         onClose={() => setIsHelpModalOpen(false)}
@@ -353,7 +349,7 @@ export function DriverProfile() {
         <div className="space-y-3 text-sm text-[var(--spotza-text-secondary)]">
           <p>
             This SPOTZA Driver Interface preview demonstrates auth-ready entry
-            routing, multi-role entry, search filtering, vehicle garage CRUD,
+            routing, multi-role switching, search filtering, vehicle garage CRUD,
             saved spaces, quick booking previews, and categorized booking
             history using local frontend state.
           </p>
@@ -390,9 +386,9 @@ export function DriverProfile() {
       >
         <p className="text-sm leading-relaxed text-[var(--spotza-text-secondary)]">
           Real token revocation and session sign-out will be implemented in
-          Structure 07. Switching between Driver and Owner/Partner roles does
-          not sign you out. You may preview the unauthenticated{' '}
-          <strong>Sign In / Create Account</strong> entry screen or stay in
+          Structure 07. Switching between Driver, Individual Owner, and
+          Business Partner roles does not sign you out. You may preview the
+          unauthenticated Sign In / Create Account entry screen or stay in
           Driver mode.
         </p>
       </Modal>

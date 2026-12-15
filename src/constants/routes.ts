@@ -1,6 +1,5 @@
 /**
  * Reserved route base namespaces for SPOTZA interfaces.
- * Feature routes for each namespace will be implemented in subsequent structures.
  */
 export const ROUTE_NAMESPACES = {
   PUBLIC: '/',
@@ -30,6 +29,22 @@ export const DRIVER_ROUTES = {
   SAVED: '/driver/saved',
   VEHICLES: '/driver/vehicles',
   PROFILE: '/driver/profile',
+} as const;
+
+/**
+ * Individual Owner interface routes under /owner namespace.
+ */
+export const OWNER_ROUTES = {
+  DASHBOARD: '/owner',
+  PROFILE: '/owner/profile',
+} as const;
+
+/**
+ * Business Partner interface routes under /partner namespace.
+ */
+export const BUSINESS_ROUTES = {
+  DASHBOARD: '/partner',
+  PROFILE: '/partner/profile',
 } as const;
 
 /**

@@ -1,33 +1,28 @@
-/**
- * Placeholder authentication state types prepared for Structure 07 integration.
- * No real tokens, passwords, OTP flows, or persistent browser credentials are stored here.
- */
-export type AuthEntryStatus = 'loading' | 'unauthenticated' | 'authenticated';
+import type {
+  AccountSessionState,
+  AuthEntryStatus,
+  CustomerProfile,
+  UserAccount,
+  UserRole,
+} from './account';
 
+export type { AuthEntryStatus };
+
+/**
+ * Placeholder authentication state & service interface prepared for Structure 07 integration.
+ * No real tokens, passwords, OTP verification, or persistent browser credentials are stored here.
+ */
 export interface PlaceholderCustomerSession {
-  customerId: string;
-  displayName: string;
-  emailPlaceholder: string;
-  /**
-   * Explicitly marks this session as a Structure 03 frontend preview placeholder
-   * until real backend session validation is connected in Structure 07.
-   */
-  isPlaceholderSession: true;
-  sessionKind: 'returning-preview';
+  account: UserAccount;
+  customerProfile: CustomerProfile;
+  sessionState: AccountSessionState;
 }
 
-export interface Structure07AuthAdapter {
-  /**
-   * Future hook for validating an active backend session on app launch
-   * so returning customers are not prompted to sign in repeatedly.
-   */
-  restoreSession: () => Promise<PlaceholderCustomerSession | null>;
-  /**
-   * Future hook for redirecting unauthenticated customers to Sign In / Create Account.
-   */
-  beginSignInPreview: () => void;
-  /**
-   * Future hook for clearing verified session tokens on explicit sign out.
-   */
-  signOutPreview: () => void;
+export interface Structure07AuthService {
+  getCurrentUser: () => UserAccount | null;
+  checkAuthenticationState: () => AuthEntryStatus;
+  restoreSession: () => Promise<AccountSessionState>;
+  signOut: () => void;
+  getEnabledUserRoles: () => readonly UserRole[];
+  switchActiveRole: (role: UserRole) => boolean;
 }

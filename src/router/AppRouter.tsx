@@ -3,10 +3,15 @@ import { useAuth } from '@/src/app/AuthContext';
 import { useRole } from '@/src/app/RoleContext';
 import {
   AUTH_ROUTES,
+  BUSINESS_ROUTES,
   DEV_ROUTES,
   DRIVER_ROUTES,
+  OWNER_ROUTES,
   ROUTE_NAMESPACES,
 } from '@/src/constants/routes';
+import { BusinessDashboard } from '@/src/pages/business-partner/BusinessDashboard';
+import { BusinessLayout } from '@/src/pages/business-partner/BusinessLayout';
+import { BusinessProfile } from '@/src/pages/business-partner/BusinessProfile';
 import { DriverLayout } from '@/src/pages/driver/DriverLayout';
 import { BookingPreview } from '@/src/pages/driver/pages/BookingPreview';
 import { DriverHome } from '@/src/pages/driver/pages/DriverHome';
@@ -16,9 +21,11 @@ import { ParkingDetails } from '@/src/pages/driver/pages/ParkingDetails';
 import { ParkingResults } from '@/src/pages/driver/pages/ParkingResults';
 import { SavedParking } from '@/src/pages/driver/pages/SavedParking';
 import { VehicleManagement } from '@/src/pages/driver/pages/VehicleManagement';
+import { OwnerDashboard } from '@/src/pages/individual-owner/OwnerDashboard';
+import { OwnerLayout } from '@/src/pages/individual-owner/OwnerLayout';
+import { OwnerProfile } from '@/src/pages/individual-owner/OwnerProfile';
 import { AuthEntryPlaceholderPage } from '@/src/pages/public/AuthEntryPlaceholderPage';
 import { ComponentShowcasePage } from '@/src/pages/public/ComponentShowcasePage';
-import { HostRolePlaceholderPage } from '@/src/pages/public/HostRolePlaceholderPage';
 import { RoleSelectionPage } from '@/src/pages/public/RoleSelectionPage';
 import { RouteGuard } from './RouteGuard';
 
@@ -26,7 +33,7 @@ function RootEntryRoute() {
   const { authStatus } = useAuth();
   const { hasSelectedInitialRole, activeRole } = useRole();
 
-  if (authStatus === 'unauthenticated') {
+  if (authStatus !== 'authenticated') {
     return <Navigate to={AUTH_ROUTES.SIGN_IN} replace />;
   }
 
@@ -34,22 +41,20 @@ function RootEntryRoute() {
     return <RoleSelectionPage />;
   }
 
-  return (
-    <Navigate
-      to={
-        activeRole === 'host'
-          ? ROUTE_NAMESPACES.INDIVIDUAL_OWNER
-          : DRIVER_ROUTES.HOME
-      }
-      replace
-    />
-  );
+  const target =
+    activeRole === 'business-partner'
+      ? BUSINESS_ROUTES.DASHBOARD
+      : activeRole === 'individual-owner'
+        ? OWNER_ROUTES.DASHBOARD
+        : DRIVER_ROUTES.HOME;
+
+  return <Navigate to={target} replace />;
 }
 
 function AuthenticatedRoleSelectionRoute() {
   const { authStatus } = useAuth();
 
-  if (authStatus === 'unauthenticated') {
+  if (authStatus !== 'authenticated') {
     return <Navigate to={AUTH_ROUTES.SIGN_IN} replace />;
   }
 
@@ -102,27 +107,42 @@ export function AppRouter() {
           </Route>
         </Route>
 
-        {/* Owner / Business Partner Role Placeholder (Structure 04 Deferred) */}
+        {/* Individual Owner Namespace (Structure 04) */}
         <Route
           element={
             <RouteGuard accessLevel="protected" namespace="individual-owner" />
           }
         >
           <Route
-            path={`${ROUTE_NAMESPACES.INDIVIDUAL_OWNER}/*`}
-            element={<HostRolePlaceholderPage />}
-          />
+            path={ROUTE_NAMESPACES.INDIVIDUAL_OWNER}
+            element={<OwnerLayout />}
+          >
+            <Route index element={<OwnerDashboard />} />
+            <Route path="profile" element={<OwnerProfile />} />
+            <Route
+              path="*"
+              element={<Navigate to={OWNER_ROUTES.DASHBOARD} replace />}
+            />
+          </Route>
         </Route>
 
+        {/* Business Partner Namespace (Structure 04) */}
         <Route
           element={
             <RouteGuard accessLevel="protected" namespace="business-partner" />
           }
         >
           <Route
-            path={`${ROUTE_NAMESPACES.BUSINESS_PARTNER}/*`}
-            element={<HostRolePlaceholderPage />}
-          />
+            path={ROUTE_NAMESPACES.BUSINESS_PARTNER}
+            element={<BusinessLayout />}
+          >
+            <Route index element={<BusinessDashboard />} />
+            <Route path="profile" element={<BusinessProfile />} />
+            <Route
+              path="*"
+              element={<Navigate to={BUSINESS_ROUTES.DASHBOARD} replace />}
+            />
+          </Route>
         </Route>
 
         <Route element={<RouteGuard accessLevel="protected" namespace="admin" />}>

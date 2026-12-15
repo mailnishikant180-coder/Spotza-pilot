@@ -6,8 +6,9 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import type { UserRole } from '@/src/types/account';
 
-export type SpotzaUserRole = 'driver' | 'host';
+export type SpotzaUserRole = UserRole;
 
 const SESSION_INITIALIZED_KEY = 'spotza_role_session_initialized';
 const SESSION_ACTIVE_ROLE_KEY = 'spotza_active_role';
@@ -23,7 +24,10 @@ function readSessionInitialized(): boolean {
 function readStoredRole(): SpotzaUserRole {
   try {
     const raw = window.sessionStorage.getItem(SESSION_ACTIVE_ROLE_KEY);
-    return raw === 'host' ? 'host' : 'driver';
+    if (raw === 'individual-owner' || raw === 'business-partner') {
+      return raw;
+    }
+    return 'driver';
   } catch {
     return 'driver';
   }
