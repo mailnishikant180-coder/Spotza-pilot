@@ -11,6 +11,14 @@ export const ROUTE_NAMESPACES = {
 } as const;
 
 /**
+ * Authentication-ready entry routes prepared for Structure 07 integration.
+ */
+export const AUTH_ROUTES = {
+  SIGN_IN: '/auth',
+  ROLE_SELECTION: '/role-selection',
+} as const;
+
+/**
  * Driver interface routes under /driver namespace.
  */
 export const DRIVER_ROUTES = {

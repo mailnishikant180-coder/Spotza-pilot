@@ -1,9 +1,17 @@
-import { ArrowRight, Building2, CarFront, ShieldCheck } from 'lucide-react';
+import {
+  ArrowRight,
+  Building2,
+  CarFront,
+  LogOut,
+  ShieldCheck,
+} from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import { useAuth } from '@/src/app/AuthContext';
 import { useRole, type SpotzaUserRole } from '@/src/app/RoleContext';
 import { Badge, Button, Card, Container, Logo } from '@/src/components';
 import { BRAND } from '@/src/constants/brand';
 import {
+  AUTH_ROUTES,
   DEV_ROUTES,
   DRIVER_ROUTES,
   ROUTE_NAMESPACES,
@@ -11,7 +19,8 @@ import {
 
 export function RoleSelectionPage() {
   const navigate = useNavigate();
-  const { selectInitialRole } = useRole();
+  const { session, signOutPreview } = useAuth();
+  const { selectInitialRole, resetRoleSessionForFreshLaunch } = useRole();
 
   const handleChooseRole = (role: SpotzaUserRole) => {
     selectInitialRole(role);
@@ -22,6 +31,12 @@ export function RoleSelectionPage() {
     );
   };
 
+  const handlePreviewUnauthenticated = () => {
+    resetRoleSessionForFreshLaunch();
+    signOutPreview();
+    navigate(AUTH_ROUTES.SIGN_IN);
+  };
+
   return (
     <main className="flex min-h-screen w-full items-center bg-[var(--spotza-warm-white)] py-10 text-[var(--spotza-text-primary)]">
       <Container maxWidth="md" className="space-y-8">
@@ -29,7 +44,10 @@ export function RoleSelectionPage() {
           <div className="flex justify-center">
             <Logo size="lg" variant="full" />
           </div>
-          <div className="flex justify-center">
+          <div className="flex flex-wrap justify-center gap-2">
+            <Badge variant="success">
+              {session ? `${session.displayName} · Session Active` : 'Demo Session'}
+            </Badge>
             <Badge variant="info" showIcon={false}>
               One Account · Multi-Role Access
             </Badge>
@@ -38,8 +56,8 @@ export function RoleSelectionPage() {
             How would you like to use {BRAND.name} today?
           </h1>
           <p className="mx-auto max-w-lg text-sm leading-relaxed text-[var(--spotza-text-secondary)] sm:text-base">
-            Choose your starting mode below. You can switch between finding
-            parking and managing spaces anytime using the same session without
+            Returning sessions skip login and open directly here. Choose your
+            mode below — switching roles later keeps your session active without
             signing out.
           </p>
         </header>
@@ -138,15 +156,25 @@ export function RoleSelectionPage() {
               className="h-4 w-4 text-[var(--spotza-emerald)]"
               aria-hidden="true"
             />
-            Demo session only · Authentication and live payments are deferred
+            Placeholder session only · Real authentication connects in Structure 07
           </span>
-          <button
-            type="button"
-            onClick={() => navigate(DEV_ROUTES.COMPONENT_SHOWCASE)}
-            className="font-semibold text-[var(--spotza-secondary-green)] underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--spotza-emerald)] rounded px-1"
-          >
-            UI Component Showcase
-          </button>
+          <div className="flex flex-wrap items-center gap-4">
+            <button
+              type="button"
+              onClick={handlePreviewUnauthenticated}
+              className="inline-flex items-center gap-1 font-semibold text-[var(--spotza-deep-forest)] underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--spotza-emerald)] rounded px-1"
+            >
+              <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+              Test Sign-In Entry (/auth)
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate(DEV_ROUTES.COMPONENT_SHOWCASE)}
+              className="font-semibold text-[var(--spotza-secondary-green)] underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--spotza-emerald)] rounded px-1"
+            >
+              UI Component Showcase
+            </button>
+          </div>
         </footer>
       </Container>
     </main>

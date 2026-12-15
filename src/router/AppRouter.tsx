@@ -1,6 +1,8 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { useAuth } from '@/src/app/AuthContext';
 import { useRole } from '@/src/app/RoleContext';
 import {
+  AUTH_ROUTES,
   DEV_ROUTES,
   DRIVER_ROUTES,
   ROUTE_NAMESPACES,
@@ -14,13 +16,19 @@ import { ParkingDetails } from '@/src/pages/driver/pages/ParkingDetails';
 import { ParkingResults } from '@/src/pages/driver/pages/ParkingResults';
 import { SavedParking } from '@/src/pages/driver/pages/SavedParking';
 import { VehicleManagement } from '@/src/pages/driver/pages/VehicleManagement';
+import { AuthEntryPlaceholderPage } from '@/src/pages/public/AuthEntryPlaceholderPage';
 import { ComponentShowcasePage } from '@/src/pages/public/ComponentShowcasePage';
 import { HostRolePlaceholderPage } from '@/src/pages/public/HostRolePlaceholderPage';
 import { RoleSelectionPage } from '@/src/pages/public/RoleSelectionPage';
 import { RouteGuard } from './RouteGuard';
 
 function RootEntryRoute() {
+  const { authStatus } = useAuth();
   const { hasSelectedInitialRole, activeRole } = useRole();
+
+  if (authStatus === 'unauthenticated') {
+    return <Navigate to={AUTH_ROUTES.SIGN_IN} replace />;
+  }
 
   if (!hasSelectedInitialRole) {
     return <RoleSelectionPage />;
@@ -38,6 +46,16 @@ function RootEntryRoute() {
   );
 }
 
+function AuthenticatedRoleSelectionRoute() {
+  const { authStatus } = useAuth();
+
+  if (authStatus === 'unauthenticated') {
+    return <Navigate to={AUTH_ROUTES.SIGN_IN} replace />;
+  }
+
+  return <RoleSelectionPage />;
+}
+
 /**
  * Modular application router.
  * Keeps route topology and role namespaces decoupled from main.tsx and App.tsx.
@@ -46,11 +64,19 @@ export function AppRouter() {
   return (
     <BrowserRouter>
       <Routes>
-        {/* Public Interface Namespace */}
+        {/* Public & Auth-Ready Entry Namespace */}
         <Route element={<RouteGuard accessLevel="public" namespace="public" />}>
           <Route
             path={ROUTE_NAMESPACES.PUBLIC}
             element={<RootEntryRoute />}
+          />
+          <Route
+            path={AUTH_ROUTES.SIGN_IN}
+            element={<AuthEntryPlaceholderPage />}
+          />
+          <Route
+            path={AUTH_ROUTES.ROLE_SELECTION}
+            element={<AuthenticatedRoleSelectionRoute />}
           />
           <Route
             path={DEV_ROUTES.COMPONENT_SHOWCASE}

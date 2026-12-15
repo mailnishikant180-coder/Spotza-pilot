@@ -1,4 +1,6 @@
-import { Outlet } from 'react-router-dom';
+import { Navigate, Outlet } from 'react-router-dom';
+import { useAuth } from '@/src/app/AuthContext';
+import { AUTH_ROUTES } from '@/src/constants/routes';
 import type { RouteAccessLevel, UserRoleNamespace } from '@/src/types/routing';
 
 interface RouteGuardProps {
@@ -7,12 +9,17 @@ interface RouteGuardProps {
 }
 
 /**
- * Structural route boundary prepared for future authentication and role-based access control.
- * Authentication is intentionally not implemented in Structure 01.
+ * Authentication-ready route boundary prepared for Structure 07.
+ * Redirects unauthenticated users on protected namespaces to the Sign In placeholder screen,
+ * while preserving public driver demo accessibility.
  */
 export function RouteGuard({ accessLevel, namespace }: RouteGuardProps) {
-  void accessLevel;
+  const { authStatus } = useAuth();
   void namespace;
+
+  if (accessLevel === 'protected' && authStatus === 'unauthenticated') {
+    return <Navigate to={AUTH_ROUTES.SIGN_IN} replace />;
+  }
 
   return <Outlet />;
 }

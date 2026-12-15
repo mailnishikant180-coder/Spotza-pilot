@@ -12,6 +12,7 @@ import {
   Settings,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import { useAuth } from '@/src/app/AuthContext';
 import { useRole } from '@/src/app/RoleContext';
 import {
   Alert,
@@ -24,11 +25,16 @@ import {
   Divider,
   Modal,
 } from '@/src/components';
-import { DRIVER_ROUTES, ROUTE_NAMESPACES } from '@/src/constants/routes';
+import {
+  AUTH_ROUTES,
+  DRIVER_ROUTES,
+  ROUTE_NAMESPACES,
+} from '@/src/constants/routes';
 import { useDriverState } from '../context/DriverStateContext';
 
 export function DriverProfile() {
   const navigate = useNavigate();
+  const { authStatus, session, signOutPreview } = useAuth();
   const { switchRole, resetRoleSessionForFreshLaunch } = useRole();
   const {
     vehicles,
@@ -48,9 +54,16 @@ export function DriverProfile() {
     notify(
       'info',
       'Switched to Owner / Partner Mode',
-      'Your driver vehicles, saved spots, and demo bookings remain preserved.'
+      'Your authenticated preview session, vehicles, saved spots, and bookings remain preserved.'
     );
     navigate(ROUTE_NAMESPACES.INDIVIDUAL_OWNER);
+  };
+
+  const handleSignOutToAuthEntry = () => {
+    setIsSignOutModalOpen(false);
+    resetRoleSessionForFreshLaunch();
+    signOutPreview();
+    navigate(AUTH_ROUTES.SIGN_IN);
   };
 
   return (
@@ -61,8 +74,13 @@ export function DriverProfile() {
             <h1 className="text-2xl font-extrabold tracking-tight text-[var(--spotza-deep-forest)]">
               Driver Profile
             </h1>
-            <Badge variant="info" showIcon={false}>
-              Placeholder
+            <Badge
+              variant={authStatus === 'authenticated' ? 'success' : 'warning'}
+              showIcon={false}
+            >
+              {authStatus === 'authenticated'
+                ? 'Auth-Ready Session'
+                : 'Unauthenticated Preview'}
             </Badge>
           </div>
           <p className="mt-1 text-sm text-[var(--spotza-text-secondary)]">
@@ -71,9 +89,10 @@ export function DriverProfile() {
         </div>
       </div>
 
-      <Alert variant="info" title="Authentication Not Connected">
-        This profile displays placeholder account details only. Real sign-in and
-        persistent user authentication are deferred beyond Structure 03.
+      <Alert variant="info" title="Structure 07 Authentication Readiness">
+        This profile connects to the placeholder authentication state interface
+        prepared for Structure 07. Real sign-in, OTP verification, and token
+        persistence are deferred to Structure 07.
       </Alert>
 
       <div className="grid gap-6 lg:grid-cols-12">
@@ -81,10 +100,13 @@ export function DriverProfile() {
           <Card
             header={
               <div className="flex items-center gap-4">
-                <Avatar name="Demo Driver" size="xl" />
+                <Avatar
+                  name={session?.displayName ?? 'Guest Preview'}
+                  size="xl"
+                />
                 <div>
                   <h2 className="text-lg font-bold text-[var(--spotza-deep-forest)]">
-                    Alex Mercer (Demo)
+                    {session?.displayName ?? 'Unauthenticated Preview'}
                   </h2>
                   <p className="text-xs font-medium text-[var(--spotza-secondary-green)]">
                     SPOTZA Single-Account Preview
@@ -100,7 +122,7 @@ export function DriverProfile() {
                   aria-hidden="true"
                 />
                 <span className="text-[var(--spotza-text-primary)]">
-                  driver.placeholder@spotza.example
+                  {session?.emailPlaceholder ?? 'driver.placeholder@spotza.example'}
                 </span>
               </div>
               <div className="flex items-center gap-3">
@@ -141,7 +163,9 @@ export function DriverProfile() {
                 variant="secondary"
                 size="sm"
                 fullWidth
-                leftIcon={<ArrowLeftRight className="h-4 w-4 text-[var(--spotza-emerald)]" />}
+                leftIcon={
+                  <ArrowLeftRight className="h-4 w-4 text-[var(--spotza-emerald)]" />
+                }
                 onClick={handleSwitchToHost}
               >
                 Switch to Owner / Business Partner
@@ -153,7 +177,7 @@ export function DriverProfile() {
                 leftIcon={<LogOut className="h-4 w-4" />}
                 onClick={() => setIsSignOutModalOpen(true)}
               >
-                Sign Out (Placeholder)
+                Sign Out (Preview Auth Entry)
               </Button>
             </div>
           </Card>
@@ -328,9 +352,10 @@ export function DriverProfile() {
       >
         <div className="space-y-3 text-sm text-[var(--spotza-text-secondary)]">
           <p>
-            This SPOTZA Driver Interface preview demonstrates multi-role entry,
-            search filtering, vehicle garage CRUD, saved spaces, quick booking
-            previews, and categorized booking history using local frontend state.
+            This SPOTZA Driver Interface preview demonstrates auth-ready entry
+            routing, multi-role entry, search filtering, vehicle garage CRUD,
+            saved spaces, quick booking previews, and categorized booking
+            history using local frontend state.
           </p>
           <p>
             Live customer support chat, phone callbacks, and dispute tickets will be
@@ -343,19 +368,15 @@ export function DriverProfile() {
         isOpen={isSignOutModalOpen}
         onClose={() => setIsSignOutModalOpen(false)}
         title="Sign Out Placeholder"
-        description="Authentication is not connected in Structure 03."
+        description="Prepared for Structure 07 authentication."
         footer={
           <>
             <Button
               variant="outline"
               size="sm"
-              onClick={() => {
-                setIsSignOutModalOpen(false);
-                resetRoleSessionForFreshLaunch();
-                navigate(ROUTE_NAMESPACES.PUBLIC);
-              }}
+              onClick={handleSignOutToAuthEntry}
             >
-              Return to Role Selection
+              Sign Out to Auth Entry (/auth)
             </Button>
             <Button
               variant="primary"
@@ -368,9 +389,11 @@ export function DriverProfile() {
         }
       >
         <p className="text-sm leading-relaxed text-[var(--spotza-text-secondary)]">
-          No live account session is active yet. Switching between Driver and
-          Owner/Partner roles does not require signing out. You may stay in
-          Driver mode or return to the fresh-launch Role Selection screen.
+          Real token revocation and session sign-out will be implemented in
+          Structure 07. Switching between Driver and Owner/Partner roles does
+          not sign you out. You may preview the unauthenticated{' '}
+          <strong>Sign In / Create Account</strong> entry screen or stay in
+          Driver mode.
         </p>
       </Modal>
     </Container>
