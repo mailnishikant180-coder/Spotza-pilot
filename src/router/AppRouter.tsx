@@ -1,5 +1,14 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { DEV_ROUTES, ROUTE_NAMESPACES } from '@/src/constants/routes';
+import { DriverLayout } from '@/src/pages/driver/DriverLayout';
+import { BookingPreview } from '@/src/pages/driver/pages/BookingPreview';
+import { DriverHome } from '@/src/pages/driver/pages/DriverHome';
+import { DriverProfile } from '@/src/pages/driver/pages/DriverProfile';
+import { MyBookings } from '@/src/pages/driver/pages/MyBookings';
+import { ParkingDetails } from '@/src/pages/driver/pages/ParkingDetails';
+import { ParkingResults } from '@/src/pages/driver/pages/ParkingResults';
+import { SavedParking } from '@/src/pages/driver/pages/SavedParking';
+import { VehicleManagement } from '@/src/pages/driver/pages/VehicleManagement';
 import { ComponentShowcasePage } from '@/src/pages/public/ComponentShowcasePage';
 import { FoundationVerificationPage } from '@/src/pages/public/FoundationVerificationPage';
 import { RouteGuard } from './RouteGuard';
@@ -24,12 +33,22 @@ export function AppRouter() {
           />
         </Route>
 
-        {/* Reserved Protected Role Namespaces (Features deferred to subsequent structures) */}
-        <Route element={<RouteGuard accessLevel="protected" namespace="driver" />}>
-          <Route
-            path={`${ROUTE_NAMESPACES.DRIVER}/*`}
-            element={<Navigate to={ROUTE_NAMESPACES.PUBLIC} replace />}
-          />
+        {/* Driver Interface Namespace (Structure 03) */}
+        <Route element={<RouteGuard accessLevel="public" namespace="driver" />}>
+          <Route path={ROUTE_NAMESPACES.DRIVER} element={<DriverLayout />}>
+            <Route index element={<DriverHome />} />
+            <Route path="search" element={<ParkingResults />} />
+            <Route path="parking/:id" element={<ParkingDetails />} />
+            <Route path="parking/:id/preview" element={<BookingPreview />} />
+            <Route path="bookings" element={<MyBookings />} />
+            <Route path="saved" element={<SavedParking />} />
+            <Route path="vehicles" element={<VehicleManagement />} />
+            <Route path="profile" element={<DriverProfile />} />
+            <Route
+              path="*"
+              element={<Navigate to={ROUTE_NAMESPACES.DRIVER} replace />}
+            />
+          </Route>
         </Route>
 
         <Route

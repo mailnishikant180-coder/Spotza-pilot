@@ -11,6 +11,20 @@ export const ROUTE_NAMESPACES = {
 } as const;
 
 /**
+ * Driver interface routes under /driver namespace.
+ */
+export const DRIVER_ROUTES = {
+  HOME: '/driver',
+  SEARCH: '/driver/search',
+  DETAILS: '/driver/parking/:id',
+  BOOKING_PREVIEW: '/driver/parking/:id/preview',
+  BOOKINGS: '/driver/bookings',
+  SAVED: '/driver/saved',
+  VEHICLES: '/driver/vehicles',
+  PROFILE: '/driver/profile',
+} as const;
+
+/**
  * Temporary development verification routes isolated from production public pages.
  */
 export const DEV_ROUTES = {

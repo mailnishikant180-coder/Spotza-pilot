@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { appConfig } from '@/src/app/config';
 import { Button, Logo } from '@/src/components';
 import { BRAND } from '@/src/constants/brand';
-import { DEV_ROUTES } from '@/src/constants/routes';
+import { DEV_ROUTES, DRIVER_ROUTES } from '@/src/constants/routes';
 
 export function FoundationVerificationPage() {
   const navigate = useNavigate();
@@ -51,10 +51,20 @@ export function FoundationVerificationPage() {
           </span>
         </div>
 
-        <div className="mt-7">
+        <div className="mt-7 flex flex-col gap-3">
+          <Button
+            variant="primary"
+            size="md"
+            fullWidth
+            rightIcon={<ArrowRight className="h-4 w-4" />}
+            onClick={() => navigate(DRIVER_ROUTES.HOME)}
+          >
+            Open Driver Interface
+          </Button>
           <Button
             variant="outline"
             size="sm"
+            fullWidth
             rightIcon={<ArrowRight className="h-4 w-4" />}
             onClick={() => navigate(DEV_ROUTES.COMPONENT_SHOWCASE)}
           >

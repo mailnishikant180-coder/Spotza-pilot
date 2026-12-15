@@ -1,0 +1,375 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
+import { ToastContainer, type ToastData, type ToastVariant } from '@/src/components';
+import {
+  DEMO_PARKING_SPACES,
+  INITIAL_DEMO_BOOKINGS,
+  INITIAL_DEMO_VEHICLES,
+  INITIAL_RECENTLY_VIEWED_IDS,
+  INITIAL_SAVED_PARKING_IDS,
+} from '../data/demoDriverData';
+import type {
+  DemoBookingItem,
+  DemoParkingSpace,
+  DemoVehicle,
+  DriverSearchCriteria,
+  ParkingFilterCriteria,
+  VehicleCategory,
+} from '../types/driver.types';
+
+export interface VehicleFormPayload {
+  label: string;
+  category: VehicleCategory;
+  platePlaceholder: string;
+  color: string;
+  isDefault: boolean;
+}
+
+interface DriverStateContextValue {
+  parkingSpaces: readonly DemoParkingSpace[];
+  searchCriteria: DriverSearchCriteria;
+  updateSearchCriteria: (patch: Partial<DriverSearchCriteria>) => void;
+  filterCriteria: ParkingFilterCriteria;
+  updateFilterCriteria: (patch: Partial<ParkingFilterCriteria>) => void;
+  resetFilterCriteria: () => void;
+  savedParkingIds: readonly string[];
+  isParkingSaved: (parkingId: string) => boolean;
+  toggleSavedParking: (parkingId: string) => void;
+  removeSavedParking: (parkingId: string) => void;
+  restoreDemoSavedParking: () => void;
+  recentlyViewedIds: readonly string[];
+  recordViewedParking: (parkingId: string) => void;
+  vehicles: readonly DemoVehicle[];
+  defaultVehicle: DemoVehicle | null;
+  addVehicle: (payload: VehicleFormPayload) => void;
+  updateVehicle: (vehicleId: string, payload: VehicleFormPayload) => void;
+  removeVehicle: (vehicleId: string) => void;
+  setDefaultVehicle: (vehicleId: string) => void;
+  demoBookings: readonly DemoBookingItem[];
+  clearDemoBookings: () => void;
+  restoreDemoBookings: () => void;
+  notify: (variant: ToastVariant, title: string, message: string) => void;
+}
+
+const DEFAULT_FILTERS: ParkingFilterCriteria = {
+  vehicleCategory: 'all',
+  maxHourlyRate: null,
+  coverage: 'all',
+  evChargingOnly: false,
+  securityOnly: false,
+  twentyFourHourOnly: false,
+  sortBy: 'recommended',
+};
+
+function getTodayIsoDate(): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+const DriverStateContext = createContext<DriverStateContextValue | null>(null);
+
+export function DriverStateProvider({ children }: { children: ReactNode }) {
+  const [vehicles, setVehicles] = useState<DemoVehicle[]>(() => [
+    ...INITIAL_DEMO_VEHICLES,
+  ]);
+  const [savedParkingIds, setSavedParkingIds] = useState<string[]>(() => [
+    ...INITIAL_SAVED_PARKING_IDS,
+  ]);
+  const [recentlyViewedIds, setRecentlyViewedIds] = useState<string[]>(() => [
+    ...INITIAL_RECENTLY_VIEWED_IDS,
+  ]);
+  const [demoBookings, setDemoBookings] = useState<DemoBookingItem[]>(() => [
+    ...INITIAL_DEMO_BOOKINGS,
+  ]);
+  const [toasts, setToasts] = useState<ToastData[]>([]);
+
+  const [searchCriteria, setSearchCriteria] = useState<DriverSearchCriteria>(
+    () => ({
+      location: '',
+      date: getTodayIsoDate(),
+      arrivalTime: '09:00',
+      vehicleCategory:
+        INITIAL_DEMO_VEHICLES.find((v) => v.isDefault)?.category ?? 'car',
+    })
+  );
+
+  const [filterCriteria, setFilterCriteria] =
+    useState<ParkingFilterCriteria>(DEFAULT_FILTERS);
+
+  const notify = useCallback(
+    (variant: ToastVariant, title: string, message: string) => {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      setToasts((prev) => [...prev, { id, variant, title, message }]);
+    },
+    []
+  );
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const updateSearchCriteria = useCallback(
+    (patch: Partial<DriverSearchCriteria>) => {
+      setSearchCriteria((prev) => ({ ...prev, ...patch }));
+      if (patch.vehicleCategory !== undefined) {
+        setFilterCriteria((prev) => ({
+          ...prev,
+          vehicleCategory: patch.vehicleCategory ?? prev.vehicleCategory,
+        }));
+      }
+    },
+    []
+  );
+
+  const updateFilterCriteria = useCallback(
+    (patch: Partial<ParkingFilterCriteria>) => {
+      setFilterCriteria((prev) => ({ ...prev, ...patch }));
+    },
+    []
+  );
+
+  const resetFilterCriteria = useCallback(() => {
+    setFilterCriteria(DEFAULT_FILTERS);
+  }, []);
+
+  const isParkingSaved = useCallback(
+    (parkingId: string) => savedParkingIds.includes(parkingId),
+    [savedParkingIds]
+  );
+
+  const toggleSavedParking = useCallback(
+    (parkingId: string) => {
+      setSavedParkingIds((prev) => {
+        const exists = prev.includes(parkingId);
+        if (exists) {
+          notify(
+            'info',
+            'Removed from Saved',
+            'Demo parking space removed from your local saved list.'
+          );
+          return prev.filter((id) => id !== parkingId);
+        }
+        notify(
+          'success',
+          'Saved Parking Spot',
+          'Demo parking space added to your local saved list.'
+        );
+        return [parkingId, ...prev];
+      });
+    },
+    [notify]
+  );
+
+  const removeSavedParking = useCallback(
+    (parkingId: string) => {
+      setSavedParkingIds((prev) => prev.filter((id) => id !== parkingId));
+      notify(
+        'info',
+        'Removed from Saved',
+        'Demo parking space removed from your saved list.'
+      );
+    },
+    [notify]
+  );
+
+  const restoreDemoSavedParking = useCallback(() => {
+    setSavedParkingIds([...INITIAL_SAVED_PARKING_IDS]);
+    notify(
+      'success',
+      'Demo List Restored',
+      'Sample saved parking spaces restored to local state.'
+    );
+  }, [notify]);
+
+  const recordViewedParking = useCallback((parkingId: string) => {
+    setRecentlyViewedIds((prev) => {
+      const next = [parkingId, ...prev.filter((id) => id !== parkingId)];
+      return next.slice(0, 4);
+    });
+  }, []);
+
+  const defaultVehicle = useMemo(
+    () => vehicles.find((v) => v.isDefault) ?? vehicles[0] ?? null,
+    [vehicles]
+  );
+
+  const addVehicle = useCallback(
+    (payload: VehicleFormPayload) => {
+      const newVehicle: DemoVehicle = {
+        id: `veh-demo-${Date.now()}`,
+        label: payload.label.trim(),
+        category: payload.category,
+        platePlaceholder: payload.platePlaceholder.trim(),
+        color: payload.color.trim() || 'Neutral',
+        isDefault: payload.isDefault,
+      };
+
+      setVehicles((prev) => {
+        const shouldBeDefault = payload.isDefault || prev.length === 0;
+        const normalized = shouldBeDefault
+          ? prev.map((v) => ({ ...v, isDefault: false }))
+          : prev;
+        return [{ ...newVehicle, isDefault: shouldBeDefault }, ...normalized];
+      });
+
+      notify(
+        'success',
+        'Demo Vehicle Added',
+        `${newVehicle.label} saved in local browser state.`
+      );
+    },
+    [notify]
+  );
+
+  const updateVehicle = useCallback(
+    (vehicleId: string, payload: VehicleFormPayload) => {
+      setVehicles((prev) =>
+        prev.map((vehicle) => {
+          if (vehicle.id === vehicleId) {
+            return {
+              ...vehicle,
+              label: payload.label.trim(),
+              category: payload.category,
+              platePlaceholder: payload.platePlaceholder.trim(),
+              color: payload.color.trim() || vehicle.color,
+              isDefault: payload.isDefault ? true : vehicle.isDefault,
+            };
+          }
+          return payload.isDefault ? { ...vehicle, isDefault: false } : vehicle;
+        })
+      );
+
+      notify(
+        'success',
+        'Demo Vehicle Updated',
+        `${payload.label.trim()} updated in local state.`
+      );
+    },
+    [notify]
+  );
+
+  const removeVehicle = useCallback(
+    (vehicleId: string) => {
+      setVehicles((prev) => {
+        const remaining = prev.filter((v) => v.id !== vehicleId);
+        if (remaining.length > 0 && !remaining.some((v) => v.isDefault)) {
+          remaining[0] = { ...remaining[0], isDefault: true };
+        }
+        return remaining;
+      });
+      notify(
+        'info',
+        'Demo Vehicle Removed',
+        'Vehicle removed from local garage state.'
+      );
+    },
+    [notify]
+  );
+
+  const setDefaultVehicle = useCallback(
+    (vehicleId: string) => {
+      setVehicles((prev) =>
+        prev.map((vehicle) => ({
+          ...vehicle,
+          isDefault: vehicle.id === vehicleId,
+        }))
+      );
+      const target = vehicles.find((v) => v.id === vehicleId);
+      if (target) {
+        updateSearchCriteria({ vehicleCategory: target.category });
+        notify(
+          'success',
+          'Default Vehicle Updated',
+          `${target.label} is now your active demo vehicle.`
+        );
+      }
+    },
+    [notify, updateSearchCriteria, vehicles]
+  );
+
+  const clearDemoBookings = useCallback(() => {
+    setDemoBookings([]);
+    notify('info', 'Demo List Cleared', 'Cleared demo bookings to preview empty state.');
+  }, [notify]);
+
+  const restoreDemoBookings = useCallback(() => {
+    setDemoBookings([...INITIAL_DEMO_BOOKINGS]);
+    notify('success', 'Demo Bookings Restored', 'Sample demo bookings restored.');
+  }, [notify]);
+
+  const value = useMemo<DriverStateContextValue>(
+    () => ({
+      parkingSpaces: DEMO_PARKING_SPACES,
+      searchCriteria,
+      updateSearchCriteria,
+      filterCriteria,
+      updateFilterCriteria,
+      resetFilterCriteria,
+      savedParkingIds,
+      isParkingSaved,
+      toggleSavedParking,
+      removeSavedParking,
+      restoreDemoSavedParking,
+      recentlyViewedIds,
+      recordViewedParking,
+      vehicles,
+      defaultVehicle,
+      addVehicle,
+      updateVehicle,
+      removeVehicle,
+      setDefaultVehicle,
+      demoBookings,
+      clearDemoBookings,
+      restoreDemoBookings,
+      notify,
+    }),
+    [
+      addVehicle,
+      clearDemoBookings,
+      defaultVehicle,
+      demoBookings,
+      filterCriteria,
+      isParkingSaved,
+      notify,
+      recentlyViewedIds,
+      recordViewedParking,
+      removeSavedParking,
+      removeVehicle,
+      resetFilterCriteria,
+      restoreDemoBookings,
+      restoreDemoSavedParking,
+      savedParkingIds,
+      searchCriteria,
+      setDefaultVehicle,
+      toggleSavedParking,
+      updateFilterCriteria,
+      updateSearchCriteria,
+      updateVehicle,
+      vehicles,
+    ]
+  );
+
+  return (
+    <DriverStateContext.Provider value={value}>
+      {children}
+      <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+    </DriverStateContext.Provider>
+  );
+}
+
+export function useDriverState(): DriverStateContextValue {
+  const ctx = useContext(DriverStateContext);
+  if (!ctx) {
+    throw new Error('useDriverState must be used within a DriverStateProvider');
+  }
+  return ctx;
+}
