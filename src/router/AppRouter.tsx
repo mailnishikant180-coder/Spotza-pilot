@@ -1,5 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
-import { ROUTE_NAMESPACES } from '@/src/constants/routes';
+import { DEV_ROUTES, ROUTE_NAMESPACES } from '@/src/constants/routes';
+import { ComponentShowcasePage } from '@/src/pages/public/ComponentShowcasePage';
 import { FoundationVerificationPage } from '@/src/pages/public/FoundationVerificationPage';
 import { RouteGuard } from './RouteGuard';
 
@@ -16,6 +17,10 @@ export function AppRouter() {
           <Route
             path={ROUTE_NAMESPACES.PUBLIC}
             element={<FoundationVerificationPage />}
+          />
+          <Route
+            path={DEV_ROUTES.COMPONENT_SHOWCASE}
+            element={<ComponentShowcasePage />}
           />
         </Route>
 

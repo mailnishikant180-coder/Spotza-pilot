@@ -1,44 +1,13 @@
-import { CheckCircle2 } from 'lucide-react';
+import { ArrowRight, CheckCircle2 } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import { appConfig } from '@/src/app/config';
+import { Button, Logo } from '@/src/components';
 import { BRAND } from '@/src/constants/brand';
-
-function SpotzaLogoPlaceholder() {
-  return (
-    <div
-      className="inline-flex h-16 w-16 items-center justify-center rounded-2xl bg-[var(--spotza-deep-forest)] shadow-sm"
-      aria-label="SPOTZA logo mark"
-    >
-      <svg
-        width="36"
-        height="36"
-        viewBox="0 0 36 36"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-        aria-hidden="true"
-      >
-        <rect
-          x="4"
-          y="4"
-          width="28"
-          height="28"
-          rx="8"
-          stroke="#20C982"
-          strokeWidth="2.5"
-        />
-        <path
-          d="M14 25V11H19.5C22.2614 11 24.5 13.0147 24.5 15.5C24.5 17.9853 22.2614 20 19.5 20H14"
-          stroke="#DDF7EA"
-          strokeWidth="2.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        <circle cx="23.5" cy="24" r="2.25" fill="#20C982" />
-      </svg>
-    </div>
-  );
-}
+import { DEV_ROUTES } from '@/src/constants/routes';
 
 export function FoundationVerificationPage() {
+  const navigate = useNavigate();
+
   return (
     <main className="flex min-h-screen w-full items-center justify-center bg-[var(--spotza-warm-white)] px-6 py-12 text-[var(--spotza-text-primary)]">
       <section
@@ -46,7 +15,7 @@ export function FoundationVerificationPage() {
         className="w-full max-w-md rounded-2xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-white)] p-10 text-center shadow-[0_8px_30px_rgba(16,45,37,0.05)]"
       >
         <div className="mb-6 flex justify-center">
-          <SpotzaLogoPlaceholder />
+          <Logo size="lg" variant="mark" />
         </div>
 
         <h1
@@ -80,6 +49,17 @@ export function FoundationVerificationPage() {
           <span className="capitalize text-[var(--spotza-secondary-green)]">
             {appConfig.environment}
           </span>
+        </div>
+
+        <div className="mt-7">
+          <Button
+            variant="outline"
+            size="sm"
+            rightIcon={<ArrowRight className="h-4 w-4" />}
+            onClick={() => navigate(DEV_ROUTES.COMPONENT_SHOWCASE)}
+          >
+            Open UI Component Showcase
+          </Button>
         </div>
       </section>
     </main>

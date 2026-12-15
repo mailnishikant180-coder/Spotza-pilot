@@ -9,3 +9,10 @@ export const ROUTE_NAMESPACES = {
   BUSINESS_PARTNER: '/partner',
   ADMIN: '/admin',
 } as const;
+
+/**
+ * Temporary development verification routes isolated from production public pages.
+ */
+export const DEV_ROUTES = {
+  COMPONENT_SHOWCASE: '/dev/components',
+} as const;
