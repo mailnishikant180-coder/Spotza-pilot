@@ -24,6 +24,10 @@ import {
 } from '@/src/components';
 import { AUTH_ROUTES, BUSINESS_ROUTES } from '@/src/constants/routes';
 import { useDocumentMeta } from '@/src/hooks/useDocumentMeta';
+import {
+  getBackendConnectionInfo,
+  submitBusinessEnquiry,
+} from '@/src/services';
 
 const TARGET_PROPERTY_TYPES: readonly string[] = [
   'Office buildings',
@@ -78,6 +82,10 @@ export function BusinessPartnersPage() {
   const [form, setForm] = useState<EnquiryFormState>(INITIAL_FORM);
   const [errors, setErrors] = useState<EnquiryErrors>({});
   const [submittedOrg, setSubmittedOrg] = useState<string | null>(null);
+  const [submissionSource, setSubmissionSource] = useState<'demo' | 'supabase'>('demo');
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const backendInfo = getBackendConnectionInfo();
 
   const handleOpenPartnerWorkspace = () => {
     if (isAuthenticated) {
@@ -116,10 +124,41 @@ export function BusinessPartnersPage() {
     return Object.keys(next).length === 0;
   };
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    setSubmitError(null);
     if (!validate()) return;
-    setSubmittedOrg(form.organizationName.trim());
+
+    const orgName = form.organizationName.trim();
+
+    if (!backendInfo.isConfigured) {
+      setSubmissionSource('demo');
+      setSubmittedOrg(orgName);
+      setForm(INITIAL_FORM);
+      setErrors({});
+      return;
+    }
+
+    setIsSubmitting(true);
+    const result = await submitBusinessEnquiry({
+      contactName: form.contactPerson.trim(),
+      organizationName: orgName,
+      workEmail: form.workEmail.trim(),
+      phone: form.phoneNumber.trim(),
+      propertyType: form.propertyType,
+      city: form.city.trim(),
+      approximateCapacity: Number(form.capacity),
+      message: form.message.trim(),
+    });
+    setIsSubmitting(false);
+
+    if (!result.ok) {
+      setSubmitError(result.error.message);
+      return;
+    }
+
+    setSubmissionSource('supabase');
+    setSubmittedOrg(orgName);
     setForm(INITIAL_FORM);
     setErrors({});
   };
@@ -270,10 +309,17 @@ export function BusinessPartnersPage() {
               Share your property type and approximate parking capacity to test
               the commercial partner intake flow.
             </p>
-            <Alert variant="warning" title="Frontend Validation Preview Only">
-              This form validates inputs locally and displays a demo
-              confirmation. Enquiries are not delivered to a live SPOTZA sales
-              backend in Structure 05.
+            <Alert
+              variant={backendInfo.isConfigured ? 'info' : 'warning'}
+              title={
+                backendInfo.isConfigured
+                  ? 'Supabase Backend Connected'
+                  : 'Demo Mode Active (Backend Not Configured)'
+              }
+            >
+              {backendInfo.isConfigured
+                ? 'Submitting sends your enquiry directly to the SPOTZA business_enquiries intake table under write-only RLS.'
+                : 'Supabase credentials are not configured. This form validates inputs locally without writing to a live database.'}
             </Alert>
           </div>
 
@@ -284,25 +330,33 @@ export function BusinessPartnersPage() {
                   <div className="flex items-center gap-3 text-[var(--spotza-deep-forest)]">
                     <CheckCircle2 className="h-6 w-6 shrink-0 text-[var(--spotza-emerald)]" />
                     <h3 className="text-lg font-extrabold">
-                      Demo Enquiry Recorded for {submittedOrg}
+                      {submissionSource === 'supabase'
+                        ? `Partnership Enquiry Saved for ${submittedOrg}`
+                        : `Demo Enquiry Validated for ${submittedOrg}`}
                     </h3>
                   </div>
                   <p className="text-sm leading-relaxed text-[var(--spotza-text-secondary)]">
-                    Local form validation succeeded. Because SPOTZA is currently
-                    in frontend preview (Structure 05), this enquiry was not
-                    transmitted to a live backend or partnership agreement
-                    pipeline.
+                    {submissionSource === 'supabase'
+                      ? 'Your partnership enquiry was recorded in Supabase (write-only business_enquiries intake).'
+                      : 'Local form validation succeeded in Demo Mode. No record was written to a live database.'}
                   </p>
                   <Button
                     variant="outline"
                     size="sm"
                     onClick={() => setSubmittedOrg(null)}
                   >
-                    Submit Another Demo Enquiry
+                    {submissionSource === 'supabase'
+                      ? 'Submit Another Enquiry'
+                      : 'Submit Another Demo Enquiry'}
                   </Button>
                 </div>
               ) : (
                 <form onSubmit={handleSubmit} noValidate className="space-y-4">
+                  {submitError && (
+                    <Alert variant="error" title="Enquiry Submission Failed">
+                      {submitError}
+                    </Alert>
+                  )}
                   <div className="grid gap-4 sm:grid-cols-2">
                     <Input
                       label="Contact Person"
@@ -413,8 +467,16 @@ export function BusinessPartnersPage() {
                     required
                   />
 
-                  <Button type="submit" variant="primary" size="lg" fullWidth>
-                    Submit Demo Enquiry
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="lg"
+                    fullWidth
+                    isLoading={isSubmitting}
+                  >
+                    {backendInfo.isConfigured
+                      ? 'Submit Partnership Enquiry'
+                      : 'Submit Demo Enquiry'}
                   </Button>
                 </form>
               )}
