@@ -6,7 +6,24 @@ export const ROUTE_NAMESPACES = {
   DRIVER: '/driver',
   INDIVIDUAL_OWNER: '/owner',
   BUSINESS_PARTNER: '/partner',
+  BUSINESS_ALIAS: '/business',
   ADMIN: '/admin',
+} as const;
+
+/**
+ * Public marketing website routes (Structure 05).
+ */
+export const PUBLIC_ROUTES = {
+  HOME: '/',
+  FIND_PARKING: '/find-parking',
+  LIST_YOUR_SPACE: '/list-your-space',
+  BUSINESS_PARTNERS: '/business-partners',
+  HOW_IT_WORKS: '/how-it-works',
+  ABOUT: '/about',
+  CONTACT: '/contact',
+  FAQ: '/faq',
+  PRIVACY: '/privacy',
+  TERMS: '/terms',
 } as const;
 
 /**
@@ -40,11 +57,13 @@ export const OWNER_ROUTES = {
 } as const;
 
 /**
- * Business Partner interface routes under /partner namespace.
+ * Business Partner interface routes under /partner and /business namespaces.
  */
 export const BUSINESS_ROUTES = {
   DASHBOARD: '/partner',
   PROFILE: '/partner/profile',
+  ALIAS_DASHBOARD: '/business',
+  ALIAS_PROFILE: '/business/profile',
 } as const;
 
 /**

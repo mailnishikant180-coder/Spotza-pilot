@@ -1,12 +1,11 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { useAuth } from '@/src/app/AuthContext';
-import { useRole } from '@/src/app/RoleContext';
 import {
   AUTH_ROUTES,
   BUSINESS_ROUTES,
   DEV_ROUTES,
-  DRIVER_ROUTES,
   OWNER_ROUTES,
+  PUBLIC_ROUTES,
   ROUTE_NAMESPACES,
 } from '@/src/constants/routes';
 import { BusinessDashboard } from '@/src/pages/business-partner/BusinessDashboard';
@@ -24,32 +23,21 @@ import { VehicleManagement } from '@/src/pages/driver/pages/VehicleManagement';
 import { OwnerDashboard } from '@/src/pages/individual-owner/OwnerDashboard';
 import { OwnerLayout } from '@/src/pages/individual-owner/OwnerLayout';
 import { OwnerProfile } from '@/src/pages/individual-owner/OwnerProfile';
+import { AboutPage } from '@/src/pages/public/AboutPage';
 import { AuthEntryPlaceholderPage } from '@/src/pages/public/AuthEntryPlaceholderPage';
+import { BusinessPartnersPage } from '@/src/pages/public/BusinessPartnersPage';
 import { ComponentShowcasePage } from '@/src/pages/public/ComponentShowcasePage';
+import { ContactPage } from '@/src/pages/public/ContactPage';
+import { FAQPage } from '@/src/pages/public/FAQPage';
+import { FindParkingPage } from '@/src/pages/public/FindParkingPage';
+import { HomePage } from '@/src/pages/public/HomePage';
+import { HowItWorksPage } from '@/src/pages/public/HowItWorksPage';
+import { ListYourSpacePage } from '@/src/pages/public/ListYourSpacePage';
+import { PrivacyPolicyPage } from '@/src/pages/public/PrivacyPolicyPage';
+import { PublicLayout } from '@/src/pages/public/PublicLayout';
 import { RoleSelectionPage } from '@/src/pages/public/RoleSelectionPage';
+import { TermsPage } from '@/src/pages/public/TermsPage';
 import { RouteGuard } from './RouteGuard';
-
-function RootEntryRoute() {
-  const { authStatus } = useAuth();
-  const { hasSelectedInitialRole, activeRole } = useRole();
-
-  if (authStatus !== 'authenticated') {
-    return <Navigate to={AUTH_ROUTES.SIGN_IN} replace />;
-  }
-
-  if (!hasSelectedInitialRole) {
-    return <RoleSelectionPage />;
-  }
-
-  const target =
-    activeRole === 'business-partner'
-      ? BUSINESS_ROUTES.DASHBOARD
-      : activeRole === 'individual-owner'
-        ? OWNER_ROUTES.DASHBOARD
-        : DRIVER_ROUTES.HOME;
-
-  return <Navigate to={target} replace />;
-}
 
 function AuthenticatedRoleSelectionRoute() {
   const { authStatus } = useAuth();
@@ -63,18 +51,43 @@ function AuthenticatedRoleSelectionRoute() {
 
 /**
  * Modular application router.
- * Keeps route topology and role namespaces decoupled from main.tsx and App.tsx.
+ * Coexists public marketing pages (Structure 05) with Driver, Individual Owner,
+ * Business Partner, and auth-ready entry flows.
  */
 export function AppRouter() {
   return (
     <BrowserRouter>
       <Routes>
-        {/* Public & Auth-Ready Entry Namespace */}
+        {/* Public Website & Marketing Experience (Structure 05) */}
         <Route element={<RouteGuard accessLevel="public" namespace="public" />}>
-          <Route
-            path={ROUTE_NAMESPACES.PUBLIC}
-            element={<RootEntryRoute />}
-          />
+          <Route element={<PublicLayout />}>
+            <Route path={PUBLIC_ROUTES.HOME} element={<HomePage />} />
+            <Route
+              path={PUBLIC_ROUTES.FIND_PARKING}
+              element={<FindParkingPage />}
+            />
+            <Route
+              path={PUBLIC_ROUTES.LIST_YOUR_SPACE}
+              element={<ListYourSpacePage />}
+            />
+            <Route
+              path={PUBLIC_ROUTES.BUSINESS_PARTNERS}
+              element={<BusinessPartnersPage />}
+            />
+            <Route
+              path={PUBLIC_ROUTES.HOW_IT_WORKS}
+              element={<HowItWorksPage />}
+            />
+            <Route path={PUBLIC_ROUTES.ABOUT} element={<AboutPage />} />
+            <Route path={PUBLIC_ROUTES.CONTACT} element={<ContactPage />} />
+            <Route path={PUBLIC_ROUTES.FAQ} element={<FAQPage />} />
+            <Route
+              path={PUBLIC_ROUTES.PRIVACY}
+              element={<PrivacyPolicyPage />}
+            />
+            <Route path={PUBLIC_ROUTES.TERMS} element={<TermsPage />} />
+          </Route>
+
           <Route
             path={AUTH_ROUTES.SIGN_IN}
             element={<AuthEntryPlaceholderPage />}
@@ -126,7 +139,7 @@ export function AppRouter() {
           </Route>
         </Route>
 
-        {/* Business Partner Namespace (Structure 04) */}
+        {/* Business Partner Namespace (/partner and /business alias, Structure 04) */}
         <Route
           element={
             <RouteGuard accessLevel="protected" namespace="business-partner" />
@@ -143,20 +156,28 @@ export function AppRouter() {
               element={<Navigate to={BUSINESS_ROUTES.DASHBOARD} replace />}
             />
           </Route>
+          <Route
+            path={ROUTE_NAMESPACES.BUSINESS_ALIAS}
+            element={<BusinessLayout />}
+          >
+            <Route index element={<BusinessDashboard />} />
+            <Route path="profile" element={<BusinessProfile />} />
+            <Route
+              path="*"
+              element={<Navigate to={BUSINESS_ROUTES.ALIAS_DASHBOARD} replace />}
+            />
+          </Route>
         </Route>
 
         <Route element={<RouteGuard accessLevel="protected" namespace="admin" />}>
           <Route
             path={`${ROUTE_NAMESPACES.ADMIN}/*`}
-            element={<Navigate to={ROUTE_NAMESPACES.PUBLIC} replace />}
+            element={<Navigate to={PUBLIC_ROUTES.HOME} replace />}
           />
         </Route>
 
-        {/* Safe fallback to root entry */}
-        <Route
-          path="*"
-          element={<Navigate to={ROUTE_NAMESPACES.PUBLIC} replace />}
-        />
+        {/* Safe fallback to public home */}
+        <Route path="*" element={<Navigate to={PUBLIC_ROUTES.HOME} replace />} />
       </Routes>
     </BrowserRouter>
   );
