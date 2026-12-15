@@ -1,11 +1,11 @@
-import { forwardRef, useId, type InputHTMLAttributes } from 'react';
+import { forwardRef, useId, type InputHTMLAttributes, type ReactNode } from 'react';
 import { Check } from 'lucide-react';
 import { cn } from '@/src/utils/cn';
 
 export interface CheckboxProps
   extends Omit<InputHTMLAttributes<HTMLInputElement>, 'type'> {
-  label: string;
-  description?: string;
+  label: ReactNode;
+  description?: ReactNode;
   error?: string;
 }
 

@@ -4,9 +4,9 @@ Smart parking marketplace platform built with React, TypeScript, Vite, Tailwind 
 
 ## Current Stage
 
-**Structure 06 — Backend, Database & Storage Architecture**
+**Structure 07 — Authentication, Registration & User Management**
 
-Builds on Structures 01–05 (Foundation, UI Library, Driver Interface, Owner & Business Partner Interfaces, and Public Marketing Website) by establishing the normalized PostgreSQL schema, RLS security policies, Supabase Storage buckets, typed backend services, and isolated Demo Mode support.
+Builds on Structures 01–06 by integrating Supabase Auth (email/password registration & login, email OTP/magic link, phone SMS OTP, password recovery, automatic SDK session restoration), single-account multi-role management, shared profile management, protected routes, and admin-controlled future feature flags (`feature_flags`).
 
 > See [`docs/DATABASE_SCHEMA.md`](./docs/DATABASE_SCHEMA.md) for the complete entity-relationship specification and table reference.
 
@@ -17,7 +17,9 @@ Builds on Structures 01–05 (Foundation, UI Library, Driver Interface, Owner & 
 - **Platform**: Supabase (PostgreSQL 15+ with `pgcrypto` and `postgis`, Row Level Security, Supabase Storage) without introducing an unnecessary custom Node/Express API server.
 - **Browser Client**: `@supabase/supabase-js` initialized lazily in `src/services/supabase/client.ts` using validated public credentials (`VITE_SUPABASE_URL` + `VITE_SUPABASE_ANON_KEY`).
 - **Service Layer (`src/services/`)**: UI components never execute inline Supabase queries. Domain logic is encapsulated in:
-  - `supabase/config.ts` & `supabase/client.ts` — Environment validation, Demo Mode fallback, singleton client
+  - `supabase/config.ts` & `supabase/client.ts` — Environment validation, Demo Mode fallback, SDK session persistence
+  - `auth/supabaseAuthService.ts` — Email/password auth, email OTP/magic link, phone SMS OTP, password recovery, session verification, sign out
+  - `features/featureFlagService.ts` — Admin-controlled feature availability checks and fail-closed `executeWhenFeatureEnabled` guard
   - `profiles/profileService.ts` — Customer profiles & business profiles
   - `roles/roleService.ts` — Multi-role assignment (`driver`, `individual_owner`, `business_partner`) with admin escalation blocked
   - `vehicles/vehicleService.ts` — Driver vehicle CRUD
@@ -66,7 +68,8 @@ Version-controlled SQL migrations live in `supabase/migrations/` and must be exe
 1. `supabase/migrations/0001_initial_schema.sql` — Extensions, triggers (`updated_at`, PostGIS `location_point`), all 16 normalized tables, constraints, and indexes.
 2. `supabase/migrations/0002_rls_policies.sql` — RLS enablement on all tables, authorization helpers (`has_role`, `is_admin`, `owns_property`, `owns_listing`), access policies, `public.public_parking_discovery` view, and NCR geo-search RPCs (`calculate_distance_km`, `search_nearby_listings`).
 3. `supabase/migrations/0003_storage_buckets_and_policies.sql` — Storage buckets (`parking-images`, `profile-images`, `business-documents`) and object-level RLS policies.
-4. *(Optional development seed)* `supabase/seed.sql` — Non-PII platform defaults (`INR` currency config, Delhi NCR coverage metadata including Nehru Place pilot locality, Delhi, Gurugram, Noida, Faridabad, and Ghaziabad).
+4. `supabase/migrations/0004_auth_and_feature_flags.sql` — Supabase `auth.users` sync triggers (`profiles` & default `driver` role), profile status escalation protection, `feature_flags` table, and `is_feature_enabled()` helper.
+5. *(Optional development seed)* `supabase/seed.sql` — Non-PII platform defaults (`INR` currency config, Delhi NCR coverage metadata including Nehru Place pilot locality, Delhi, Gurugram, Noida, Faridabad, and Ghaziabad).
 
 ### Running via Supabase CLI
 
@@ -77,7 +80,7 @@ supabase db push
 
 ### Running via Supabase SQL Editor
 
-Execute `0001_initial_schema.sql`, then `0002_rls_policies.sql`, then `0003_storage_buckets_and_policies.sql` sequentially in **SQL Editor**. Optionally run `supabase/seed.sql` for development reference settings.
+Execute `0001_initial_schema.sql`, then `0002_rls_policies.sql`, then `0003_storage_buckets_and_policies.sql`, then `0004_auth_and_feature_flags.sql` sequentially in **SQL Editor**. Optionally run `supabase/seed.sql` for development reference settings.
 
 ---
 
@@ -125,11 +128,14 @@ Migration `0003_storage_buckets_and_policies.sql` provisions three private-by-de
 
 ---
 
-## 9. Future Authentication Integration (Structure 07)
+## 9. Authentication & Admin Feature Controls (Structure 07)
 
-- `profiles.id` references `auth.users(id) ON DELETE CASCADE`.
-- `src/services/supabase/client.ts` will enable `persistSession`, `autoRefreshToken`, and Supabase Auth hooks in Structure 07, replacing `PlaceholderAuthService` and connecting `AuthContext` to real `auth.uid()` sessions.
-- No passwords, fake OTP verification, or `localStorage` tokens are implemented in Structure 06.
+- **Supabase Auth**: Uses SDK-managed session persistence and automatic token refresh (`persistSession: true`, `autoRefreshToken: true`, `detectSessionInUrl: true`) with zero manual token or password storage in `localStorage`.
+- **Provider Configuration Prerequisites**:
+  - **Email Auth / Recovery**: Configure Site URL (`http://localhost:3000` / production domain), Redirect URL (`/auth`, `/auth?mode=recovery`), and SMTP settings in Supabase **Authentication → Providers → Email**.
+  - **Phone SMS OTP**: Configure a supported SMS provider (e.g., Twilio, MessageBird, Vonage) in Supabase **Authentication → Providers → Phone** before testing phone registration or phone OTP sign-in (SMS delivery may incur provider charges).
+- **Admin Role Assignment**: Ordinary registration grants only `driver`. To assign `admin` to a trusted account, insert into `public.user_roles (user_id, role)` via Supabase SQL Editor or service-role admin tooling using the target `auth.users.id`.
+- **Admin-Controlled Future Features**: `public.feature_flags` stores future feature identifiers defaulting to `is_enabled = false`. Only authorized admins can mutate flags under RLS, and `executeWhenFeatureEnabled` blocks disabled features before running backend logic.
 
 ---
 

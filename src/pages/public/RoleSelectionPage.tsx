@@ -1,11 +1,14 @@
+import { useState } from 'react';
 import {
   AlertCircle,
+  ArrowLeft,
   ArrowRight,
   Building2,
   CarFront,
   Home,
   LogOut,
   ShieldCheck,
+  UserCog,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/src/app/AuthContext';
@@ -26,10 +29,12 @@ import {
   DEV_ROUTES,
   DRIVER_ROUTES,
   OWNER_ROUTES,
+  PUBLIC_ROUTES,
+  ROUTE_NAMESPACES,
 } from '@/src/constants/routes';
 
-const ROLE_CARDS: ReadonlyArray<{
-  role: SpotzaUserRole;
+const BASE_ROLE_CARDS: ReadonlyArray<{
+  role: Exclude<SpotzaUserRole, 'admin'>;
   title: string;
   subtitle: string;
   description: string;
@@ -42,7 +47,7 @@ const ROLE_CARDS: ReadonlyArray<{
     title: 'Find Parking (Driver)',
     subtitle: 'Driver Interface',
     description:
-      'Search nearby demo parking spots, select your saved vehicle, compare rates, and preview instant booking.',
+      'Search nearby parking spots, select your saved vehicle, compare rates, and preview parking sessions.',
     targetRoute: DRIVER_ROUTES.HOME,
     ctaLabel: 'Continue as Driver',
     icon: CarFront,
@@ -52,7 +57,7 @@ const ROLE_CARDS: ReadonlyArray<{
     title: 'Individual Owner',
     subtitle: 'OwnerDashboard',
     description:
-      'List and manage personal or residential parking bays, view owner booking summaries, and inspect payout placeholders.',
+      'List and manage personal or residential parking bays, view owner booking summaries, and inspect schedules.',
     targetRoute: OWNER_ROUTES.DASHBOARD,
     ctaLabel: 'Open Owner Dashboard',
     icon: Home,
@@ -76,61 +81,131 @@ export function RoleSelectionPage() {
     customerProfile,
     enabledRoles,
     pendingRoleRequests,
-    signOutPreview,
+    isLiveBackend,
+    enableAccountRole,
+    signOut,
     requestRoleActivation,
     toggleRoleEnabledPreview,
   } = useAuth();
   const { selectInitialRole, resetRoleSessionForFreshLaunch } = useRole();
 
-  const handleChooseRole = (role: SpotzaUserRole, targetRoute: string) => {
+  const [activatingRole, setActivatingRole] = useState<SpotzaUserRole | null>(
+    null
+  );
+  const [roleError, setRoleError] = useState<string | null>(null);
+
+  const visibleCards = enabledRoles.includes('admin')
+    ? [
+        ...BASE_ROLE_CARDS,
+        {
+          role: 'admin' as const,
+          title: 'Admin',
+          subtitle: 'Platform Controls',
+          description:
+            'Manage admin-controlled future feature availability flags under strict PostgreSQL RLS authorization.',
+          targetRoute: ROUTE_NAMESPACES.ADMIN,
+          ctaLabel: 'Open Admin Controls',
+          icon: ShieldCheck,
+        },
+      ]
+    : BASE_ROLE_CARDS;
+
+  const handleChooseRole = async (
+    role: SpotzaUserRole,
+    targetRoute: string
+  ) => {
+    setRoleError(null);
     if (role !== 'driver' && !enabledRoles.includes(role)) {
-      requestRoleActivation(role);
-      return;
+      if (role === 'admin') {
+        setRoleError(
+          'Admin privileges can only be assigned through an authorized administrator.'
+        );
+        return;
+      }
+      if (isLiveBackend) {
+        setActivatingRole(role);
+        const res = await enableAccountRole(role);
+        setActivatingRole(null);
+        if (!res.ok) {
+          setRoleError(res.error.message);
+          return;
+        }
+      } else {
+        requestRoleActivation(role);
+        return;
+      }
     }
+
     selectInitialRole(role);
     navigate(targetRoute);
   };
 
-  const handleSignOutPreview = () => {
+  const handleSignOut = async () => {
     resetRoleSessionForFreshLaunch();
-    signOutPreview();
+    await signOut();
     navigate(AUTH_ROUTES.SIGN_IN);
   };
 
   return (
     <main className="flex min-h-screen w-full items-center bg-[var(--spotza-warm-white)] py-10 text-[var(--spotza-text-primary)]">
       <Container maxWidth="xl" className="space-y-8">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => navigate(PUBLIC_ROUTES.HOME)}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--spotza-secondary-green)] hover:text-[var(--spotza-deep-forest)]"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+            SPOTZA Public Site
+          </button>
+
+          <Button
+            variant="outline"
+            size="sm"
+            leftIcon={<UserCog className="h-4 w-4 text-[var(--spotza-emerald)]" />}
+            onClick={() => navigate(AUTH_ROUTES.ACCOUNT)}
+          >
+            Account &amp; Profile Settings
+          </Button>
+        </div>
+
         <header className="space-y-3 text-center">
           <div className="flex justify-center">
             <Logo size="lg" variant="full" />
           </div>
           <div className="flex flex-wrap justify-center gap-2">
             <Badge variant="success">
-              {customerProfile?.fullName ?? 'Demo Account'} · Session Restored
+              {customerProfile?.fullName ?? 'Account'} · Session Active
             </Badge>
             <Badge variant="info" showIcon={false}>
-              Account ID: {account?.accountId ?? 'Pending'}
+              {isLiveBackend ? 'Supabase Verified Session' : 'Demo Preview Mode'}
             </Badge>
           </div>
           <h1 className="text-2xl font-extrabold tracking-tight text-[var(--spotza-deep-forest)] sm:text-3xl">
             Choose your {BRAND.name} role
           </h1>
           <p className="mx-auto max-w-2xl text-sm leading-relaxed text-[var(--spotza-text-secondary)] sm:text-base">
-            Returning sessions skip login and open directly here. Use Driver,
-            Individual Owner, and Business Partner through one customer account
-            — switching roles never logs you out.
+            One account across Driver, Individual Owner, and Business Partner
+            roles — switching workspaces preserves your data and never signs you
+            out.
           </p>
         </header>
 
-        {pendingRoleRequests.length > 0 && (
+        {roleError && (
+          <Alert variant="error" title="Role Access Notice">
+            {roleError}
+          </Alert>
+        )}
+
+        {!isLiveBackend && pendingRoleRequests.length > 0 && (
           <Alert
             variant="info"
-            title="Role Activation Interface Prepared (Structure 07)"
+            title="Demo Mode Role Request"
           >
-            Activation request prepared for{' '}
-            <strong>{pendingRoleRequests.join(', ')}</strong>. Role approval and
-            identity verification will connect in Structure 07 (no fabricated
-            approval is applied).
+            Activation request prepared in Demo Mode for{' '}
+            <strong>{pendingRoleRequests.join(', ')}</strong>. Toggle the demo
+            checkbox below or connect Supabase credentials to persist roles in{' '}
+            <code>user_roles</code>.
           </Alert>
         )}
 
@@ -138,7 +213,7 @@ export function RoleSelectionPage() {
           aria-label="Choose SPOTZA role"
           className="grid gap-5 md:grid-cols-3"
         >
-          {ROLE_CARDS.map((card) => {
+          {visibleCards.map((card) => {
             const Icon = card.icon;
             const isEnabled =
               card.role === 'driver' || enabledRoles.includes(card.role);
@@ -187,37 +262,37 @@ export function RoleSelectionPage() {
                     variant={card.role === 'driver' ? 'primary' : 'secondary'}
                     size="lg"
                     fullWidth
+                    isLoading={activatingRole === card.role}
                     rightIcon={<ArrowRight className="h-4 w-4" />}
-                    onClick={() => handleChooseRole(card.role, card.targetRoute)}
+                    onClick={() => void handleChooseRole(card.role, card.targetRoute)}
                   >
                     {isEnabled
                       ? card.ctaLabel
-                      : isPending
-                        ? 'Activation Request Recorded'
-                        : 'Request Role Activation'}
+                      : isLiveBackend
+                        ? `Enable & Open ${card.title}`
+                        : isPending
+                          ? 'Activation Request Recorded'
+                          : 'Request Role Activation'}
                   </Button>
 
-                  {card.role !== 'driver' && (
-                    <div className="pt-1">
-                      <Checkbox
-                        label="Demo: Role enabled on account"
-                        checked={isEnabled}
-                        onChange={(e) =>
-                          toggleRoleEnabledPreview(card.role, e.target.checked)
-                        }
-                      />
-                    </div>
-                  )}
+                  {!isLiveBackend &&
+                    card.role !== 'driver' &&
+                    card.role !== 'admin' && (
+                      <div className="pt-1">
+                        <Checkbox
+                          label="Demo: Role enabled on account"
+                          checked={isEnabled}
+                          onChange={(e) =>
+                            toggleRoleEnabledPreview(card.role, e.target.checked)
+                          }
+                        />
+                      </div>
+                    )}
                 </div>
               </Card>
             );
           })}
         </section>
-
-        <Alert variant="warning" title="Account Verification Deferred">
-          Role eligibility checks and owner/business verification badges are
-          placeholders until Structure 07 connects backend authorization.
-        </Alert>
 
         <footer className="flex flex-col items-center justify-between gap-3 border-t border-[var(--spotza-border-subtle)] pt-5 text-xs text-[var(--spotza-text-secondary)] sm:flex-row">
           <span className="inline-flex items-center gap-1.5">
@@ -225,16 +300,17 @@ export function RoleSelectionPage() {
               className="h-4 w-4 text-[var(--spotza-emerald)]"
               aria-hidden="true"
             />
-            Single account session · Structure 07 authentication ready
+            Account ID: {account?.accountId ?? 'Pending'} ·{' '}
+            {account?.accountStatusLabel ?? 'Demo Session'}
           </span>
           <div className="flex flex-wrap items-center gap-4">
             <button
               type="button"
-              onClick={handleSignOutPreview}
+              onClick={() => void handleSignOut()}
               className="inline-flex items-center gap-1 font-semibold text-[var(--spotza-deep-forest)] underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--spotza-emerald)] rounded px-1"
             >
               <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-              Test Sign Out / Expired States (/auth)
+              {isLiveBackend ? 'Sign Out' : 'Preview Sign Out (/auth)'}
             </button>
             <button
               type="button"

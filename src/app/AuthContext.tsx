@@ -2,11 +2,27 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from 'react';
+import type { User } from '@supabase/supabase-js';
+import {
+  assignUserRole,
+  getAllFeatureFlags,
+  getBusinessProfilesByOwner,
+  getProfileByUserId,
+  getRolesByUserId,
+  isSupabaseConfigured,
+  restoreSupabaseAuthSession,
+  signOutSupabaseAuth,
+  subscribeToSupabaseAuthChanges,
+  updateProfileByUserId,
+  upsertOwnProfile,
+  type ServiceResult,
+} from '@/src/services';
 import {
   DEMO_PRIMARY_ACCOUNT_ID,
   PLACEHOLDER_BUSINESS_PROFILE,
@@ -25,8 +41,41 @@ import type {
   UserRole,
 } from '@/src/types/account';
 import type { Structure07AuthService } from '@/src/types/auth';
+import type {
+  BusinessProfileRow,
+  DbUserRole,
+  FeatureFlagRow,
+  ProfileRow,
+  UserRoleRow,
+} from '@/src/types/database';
 
 const PREVIEW_AUTH_STATUS_KEY = 'spotza_preview_auth_status';
+
+export function mapDbRoleToUiRole(role: DbUserRole): UserRole {
+  switch (role) {
+    case 'individual_owner':
+      return 'individual-owner';
+    case 'business_partner':
+      return 'business-partner';
+    case 'admin':
+      return 'admin';
+    default:
+      return 'driver';
+  }
+}
+
+export function mapUiRoleToDbRole(role: UserRole): DbUserRole {
+  switch (role) {
+    case 'individual-owner':
+      return 'individual_owner';
+    case 'business-partner':
+      return 'business_partner';
+    case 'admin':
+      return 'admin';
+    default:
+      return 'driver';
+  }
+}
 
 function readSessionPreviewAuthStatus(): AuthEntryStatus {
   try {
@@ -48,6 +97,13 @@ function readSessionPreviewAuthStatus(): AuthEntryStatus {
 export interface AuthContextValue {
   authStatus: AuthEntryStatus;
   isAuthenticated: boolean;
+  isAuthLoading: boolean;
+  isLiveBackend: boolean;
+  isDemoMode: boolean;
+  isPasswordRecoveryMode: boolean;
+  authUser: User | null;
+  liveProfile: ProfileRow | null;
+  featureFlags: readonly FeatureFlagRow[];
   account: UserAccount | null;
   customerProfile: CustomerProfile | null;
   ownerProfile: OwnerProfile | null;
@@ -56,6 +112,13 @@ export interface AuthContextValue {
   pendingRoleRequests: readonly UserRole[];
   sessionState: AccountSessionState;
   authService: Structure07AuthService;
+  refreshAccountData: () => Promise<void>;
+  updateFullName: (fullName: string) => Promise<ServiceResult<ProfileRow>>;
+  enableAccountRole: (
+    role: 'individual-owner' | 'business-partner'
+  ) => Promise<ServiceResult<UserRoleRow>>;
+  signOut: () => Promise<void>;
+  clearPasswordRecoveryMode: () => void;
   restoreSessionPreview: () => void;
   signOutPreview: () => void;
   setAuthEntryPreviewStatus: (status: AuthEntryStatus) => void;
@@ -66,17 +129,165 @@ export interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const isLiveBackend = isSupabaseConfigured();
+  const isDemoMode = !isLiveBackend;
+
   const [authStatus, setAuthStatus] = useState<AuthEntryStatus>(() =>
-    readSessionPreviewAuthStatus()
+    isLiveBackend ? 'checking' : readSessionPreviewAuthStatus()
   );
-  const [enabledRoles, setEnabledRoles] = useState<UserRole[]>([
-    'driver',
-    'individual-owner',
-    'business-partner',
-  ]);
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [liveProfile, setLiveProfile] = useState<ProfileRow | null>(null);
+  const [liveBusinessProfiles, setLiveBusinessProfiles] = useState<
+    readonly BusinessProfileRow[]
+  >([]);
+  const [featureFlags, setFeatureFlags] = useState<readonly FeatureFlagRow[]>(
+    []
+  );
+  const [isPasswordRecoveryMode, setIsPasswordRecoveryMode] = useState(false);
+
+  const [enabledRoles, setEnabledRoles] = useState<UserRole[]>(() =>
+    isLiveBackend
+      ? ['driver']
+      : ['driver', 'individual-owner', 'business-partner']
+  );
   const [pendingRoleRequests, setPendingRoleRequests] = useState<UserRole[]>(
     []
   );
+
+  const loadLiveAccountContext = useCallback(async (user: User) => {
+    const [profileRes, rolesRes, businessRes, flagsRes] = await Promise.all([
+      getProfileByUserId(user.id),
+      getRolesByUserId(user.id),
+      getBusinessProfilesByOwner(user.id),
+      getAllFeatureFlags(),
+    ]);
+
+    let resolvedProfile = profileRes.ok ? profileRes.data : null;
+    if (profileRes.ok && !resolvedProfile) {
+      const metadataName =
+        typeof user.user_metadata?.full_name === 'string'
+          ? user.user_metadata.full_name
+          : '';
+      const upsertRes = await upsertOwnProfile({
+        id: user.id,
+        full_name: metadataName,
+        email: user.email ?? null,
+        phone: user.phone ?? null,
+        account_status:
+          user.email_confirmed_at || user.phone_confirmed_at
+            ? 'active'
+            : 'pending_verification',
+      });
+      if (upsertRes.ok) {
+        resolvedProfile = upsertRes.data;
+      }
+    }
+
+    let resolvedRoles: UserRole[] = [];
+    if (rolesRes.ok && rolesRes.data.length > 0) {
+      resolvedRoles = rolesRes.data.map((row) => mapDbRoleToUiRole(row.role));
+    } else {
+      const baselineRes = await assignUserRole({
+        user_id: user.id,
+        role: 'driver',
+      });
+      resolvedRoles = baselineRes.ok ? ['driver'] : ['driver'];
+    }
+
+    if (!resolvedRoles.includes('driver')) {
+      resolvedRoles = ['driver', ...resolvedRoles];
+    }
+
+    setLiveProfile(resolvedProfile);
+    setEnabledRoles(resolvedRoles);
+    setLiveBusinessProfiles(businessRes.ok ? businessRes.data : []);
+    if (flagsRes.ok) {
+      setFeatureFlags(flagsRes.data);
+    }
+  }, []);
+
+  const refreshAccountData = useCallback(async () => {
+    if (!isLiveBackend) return;
+
+    const flagsRes = await getAllFeatureFlags();
+    if (flagsRes.ok) {
+      setFeatureFlags(flagsRes.data);
+    }
+
+    if (authUser) {
+      await loadLiveAccountContext(authUser);
+    }
+  }, [authUser, isLiveBackend, loadLiveAccountContext]);
+
+  useEffect(() => {
+    if (!isLiveBackend) return;
+
+    let mounted = true;
+
+    const bootstrapSession = async () => {
+      const result = await restoreSupabaseAuthSession();
+      if (!mounted) return;
+
+      if (!result.ok) {
+        setAuthUser(null);
+        setLiveProfile(null);
+        setEnabledRoles(['driver']);
+        setAuthStatus('logged-out');
+        return;
+      }
+
+      if (result.data.isExpired) {
+        setAuthUser(null);
+        setLiveProfile(null);
+        setEnabledRoles(['driver']);
+        setAuthStatus('expired');
+        return;
+      }
+
+      if (result.data.user && result.data.session) {
+        setAuthUser(result.data.user);
+        setAuthStatus('authenticated');
+        await loadLiveAccountContext(result.data.user);
+      } else {
+        setAuthUser(null);
+        setLiveProfile(null);
+        setEnabledRoles(['driver']);
+        setAuthStatus('logged-out');
+        const flagsRes = await getAllFeatureFlags();
+        if (mounted && flagsRes.ok) {
+          setFeatureFlags(flagsRes.data);
+        }
+      }
+    };
+
+    void bootstrapSession();
+
+    const unsubscribe = subscribeToSupabaseAuthChanges((event, session) => {
+      if (!mounted) return;
+
+      if (event === 'PASSWORD_RECOVERY') {
+        setIsPasswordRecoveryMode(true);
+      }
+
+      if (event === 'SIGNED_OUT' || !session?.user) {
+        setAuthUser(null);
+        setLiveProfile(null);
+        setLiveBusinessProfiles([]);
+        setEnabledRoles(['driver']);
+        setAuthStatus('logged-out');
+        return;
+      }
+
+      setAuthUser(session.user);
+      setAuthStatus('authenticated');
+      void loadLiveAccountContext(session.user);
+    });
+
+    return () => {
+      mounted = false;
+      unsubscribe?.();
+    };
+  }, [isLiveBackend, loadLiveAccountContext]);
 
   const persistPreviewStatus = useCallback((status: AuthEntryStatus) => {
     setAuthStatus(status);
@@ -88,21 +299,45 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const restoreSessionPreview = useCallback(() => {
+    if (isLiveBackend) return;
     persistPreviewStatus('authenticated');
-  }, [persistPreviewStatus]);
+  }, [isLiveBackend, persistPreviewStatus]);
 
   const signOutPreview = useCallback(() => {
+    if (isLiveBackend) {
+      void signOutSupabaseAuth();
+      setAuthUser(null);
+      setLiveProfile(null);
+      setAuthStatus('logged-out');
+      return;
+    }
     persistPreviewStatus('logged-out');
-  }, [persistPreviewStatus]);
+  }, [isLiveBackend, persistPreviewStatus]);
+
+  const signOut = useCallback(async () => {
+    if (isLiveBackend) {
+      await signOutSupabaseAuth();
+      setAuthUser(null);
+      setLiveProfile(null);
+      setLiveBusinessProfiles([]);
+      setEnabledRoles(['driver']);
+      setIsPasswordRecoveryMode(false);
+      setAuthStatus('logged-out');
+      return;
+    }
+    persistPreviewStatus('logged-out');
+  }, [isLiveBackend, persistPreviewStatus]);
 
   const setAuthEntryPreviewStatus = useCallback(
     (status: AuthEntryStatus) => {
+      if (isLiveBackend) return;
       persistPreviewStatus(status);
     },
-    [persistPreviewStatus]
+    [isLiveBackend, persistPreviewStatus]
   );
 
   const requestRoleActivation = useCallback((role: UserRole) => {
+    if (role === 'admin') return;
     setPendingRoleRequests((prev) =>
       prev.includes(role) ? prev : [...prev, role]
     );
@@ -110,6 +345,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const toggleRoleEnabledPreview = useCallback(
     (role: UserRole, enabled: boolean) => {
+      if (isLiveBackend || role === 'admin') return;
       setEnabledRoles((prev) => {
         if (enabled) {
           return prev.includes(role) ? prev : [...prev, role];
@@ -123,21 +359,183 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setPendingRoleRequests((prev) => prev.filter((item) => item !== role));
       }
     },
-    []
+    [isLiveBackend]
   );
 
+  const enableAccountRole = useCallback(
+    async (
+      role: 'individual-owner' | 'business-partner'
+    ): Promise<ServiceResult<UserRoleRow>> => {
+      if (!isLiveBackend || !authUser) {
+        return {
+          ok: false,
+          source: 'unconfigured',
+          error: {
+            code: 'BACKEND_NOT_CONFIGURED',
+            message:
+              'Supabase Auth session is required to persist role activation.',
+          },
+        };
+      }
+
+      const res = await assignUserRole({
+        user_id: authUser.id,
+        role: mapUiRoleToDbRole(role) as Exclude<DbUserRole, 'admin'>,
+      });
+
+      if (res.ok) {
+        await loadLiveAccountContext(authUser);
+      }
+
+      return res;
+    },
+    [authUser, isLiveBackend, loadLiveAccountContext]
+  );
+
+  const updateFullName = useCallback(
+    async (fullName: string): Promise<ServiceResult<ProfileRow>> => {
+      const trimmed = fullName.trim();
+      if (!isLiveBackend || !authUser) {
+        return {
+          ok: false,
+          source: 'unconfigured',
+          error: {
+            code: 'BACKEND_NOT_CONFIGURED',
+            message:
+              'Supabase Auth session is required to update profile details.',
+          },
+        };
+      }
+
+      const res = await updateProfileByUserId(authUser.id, {
+        full_name: trimmed,
+      });
+
+      if (res.ok) {
+        setLiveProfile(res.data);
+      }
+
+      return res;
+    },
+    [authUser, isLiveBackend]
+  );
+
+  const clearPasswordRecoveryMode = useCallback(() => {
+    setIsPasswordRecoveryMode(false);
+  }, []);
+
   const isAuthenticated = authStatus === 'authenticated';
+  const isAuthLoading = authStatus === 'checking';
+
+  const account = useMemo<UserAccount | null>(() => {
+    if (!isAuthenticated) return null;
+    if (isDemoMode) return PLACEHOLDER_USER_ACCOUNT;
+    if (!authUser) return null;
+
+    const emailVerified = Boolean(authUser.email_confirmed_at);
+    const phoneVerified = Boolean(authUser.phone_confirmed_at);
+
+    return {
+      accountId: authUser.id,
+      emailPlaceholder: liveProfile?.email ?? authUser.email ?? 'Not provided',
+      mobilePlaceholder: liveProfile?.phone ?? authUser.phone ?? 'Not provided',
+      emailVerified,
+      phoneVerified,
+      accountStatusLabel: liveProfile?.account_status ?? 'pending_verification',
+      isPlaceholderIdentity: false,
+      createdAtPlaceholder: liveProfile?.created_at ?? authUser.created_at,
+    };
+  }, [authUser, isAuthenticated, isDemoMode, liveProfile]);
+
+  const customerProfile = useMemo<CustomerProfile | null>(() => {
+    if (!isAuthenticated) return null;
+    if (isDemoMode) return PLACEHOLDER_CUSTOMER_PROFILE;
+    if (!authUser) return null;
+
+    const fallbackName =
+      typeof authUser.user_metadata?.full_name === 'string' &&
+      authUser.user_metadata.full_name.trim()
+        ? authUser.user_metadata.full_name.trim()
+        : authUser.email ?? authUser.phone ?? 'SPOTZA Member';
+
+    return {
+      accountId: authUser.id,
+      fullName: liveProfile?.full_name?.trim() || fallbackName,
+      preferredLanguage: 'English',
+      cityLabel: 'Delhi NCR',
+    };
+  }, [authUser, isAuthenticated, isDemoMode, liveProfile]);
+
+  const ownerProfile = useMemo<OwnerProfile | null>(() => {
+    if (!isAuthenticated) return null;
+    if (isDemoMode) return PLACEHOLDER_OWNER_PROFILE;
+    if (!authUser) return null;
+
+    return {
+      ownerProfileId: authUser.id,
+      accountId: authUser.id,
+      displayLabel: customerProfile?.fullName ?? 'Individual Owner',
+      accountStatusPlaceholder:
+        liveProfile?.account_status === 'active'
+          ? 'Account Verified'
+          : 'Pending Verification',
+      defaultNeighborhood: 'Delhi NCR',
+      payoutSchedulePlaceholder: 'Payout onboarding connects in Structure 10',
+    };
+  }, [authUser, customerProfile?.fullName, isAuthenticated, isDemoMode, liveProfile]);
+
+  const businessProfile = useMemo<BusinessProfile | null>(() => {
+    if (!isAuthenticated) return null;
+    if (isDemoMode) return PLACEHOLDER_BUSINESS_PROFILE;
+    if (!authUser) return null;
+
+    const primaryBiz = liveBusinessProfiles[0];
+    if (!primaryBiz) {
+      return {
+        businessProfileId: 'unregistered',
+        accountId: authUser.id,
+        businessName: 'No business profile registered yet',
+        businessContactEmailPlaceholder: authUser.email ?? 'Not configured',
+        businessContactPhonePlaceholder: authUser.phone ?? 'Not configured',
+        businessAccountStatusPlaceholder: 'Not Registered',
+        managementScope: 'Commercial Parking Operations',
+        registrationPlaceholder: 'Create a business profile to manage properties',
+      };
+    }
+
+    return {
+      businessProfileId: primaryBiz.id,
+      accountId: authUser.id,
+      businessName: primaryBiz.business_name,
+      businessContactEmailPlaceholder: primaryBiz.contact_email,
+      businessContactPhonePlaceholder: primaryBiz.contact_phone,
+      businessAccountStatusPlaceholder: primaryBiz.business_status,
+      managementScope: primaryBiz.business_type,
+      registrationPlaceholder: `Business ID: ${primaryBiz.id}`,
+    };
+  }, [authUser, isAuthenticated, isDemoMode, liveBusinessProfiles]);
 
   const sessionState = useMemo<AccountSessionState>(
     () => ({
       status: authStatus,
-      accountId: isAuthenticated ? DEMO_PRIMARY_ACCOUNT_ID : null,
+      accountId: isAuthenticated
+        ? isDemoMode
+          ? DEMO_PRIMARY_ACCOUNT_ID
+          : authUser?.id ?? null
+        : null,
       enabledRoles: isAuthenticated ? enabledRoles : [],
       pendingRoleRequests,
       activeRole: 'driver',
-      isPlaceholderSession: true,
+      isPlaceholderSession: isDemoMode,
     }),
-    [authStatus, enabledRoles, isAuthenticated, pendingRoleRequests]
+    [
+      authStatus,
+      authUser?.id,
+      enabledRoles,
+      isAuthenticated,
+      isDemoMode,
+      pendingRoleRequests,
+    ]
   );
 
   const authServiceRef = useRef<PlaceholderAuthService | null>(null);
@@ -151,14 +549,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     () => ({
       authStatus,
       isAuthenticated,
-      account: isAuthenticated ? PLACEHOLDER_USER_ACCOUNT : null,
-      customerProfile: isAuthenticated ? PLACEHOLDER_CUSTOMER_PROFILE : null,
-      ownerProfile: isAuthenticated ? PLACEHOLDER_OWNER_PROFILE : null,
-      businessProfile: isAuthenticated ? PLACEHOLDER_BUSINESS_PROFILE : null,
+      isAuthLoading,
+      isLiveBackend,
+      isDemoMode,
+      isPasswordRecoveryMode,
+      authUser,
+      liveProfile,
+      featureFlags,
+      account,
+      customerProfile,
+      ownerProfile,
+      businessProfile,
       enabledRoles: isAuthenticated ? enabledRoles : [],
       pendingRoleRequests,
       sessionState,
       authService: authServiceRef.current!,
+      refreshAccountData,
+      updateFullName,
+      enableAccountRole,
+      signOut,
+      clearPasswordRecoveryMode,
       restoreSessionPreview,
       signOutPreview,
       setAuthEntryPreviewStatus,
@@ -166,16 +576,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       toggleRoleEnabledPreview,
     }),
     [
+      account,
       authStatus,
+      authUser,
+      businessProfile,
+      clearPasswordRecoveryMode,
+      customerProfile,
+      enableAccountRole,
       enabledRoles,
+      featureFlags,
+      isAuthLoading,
       isAuthenticated,
+      isDemoMode,
+      isLiveBackend,
+      isPasswordRecoveryMode,
+      liveProfile,
+      ownerProfile,
       pendingRoleRequests,
+      refreshAccountData,
       requestRoleActivation,
       restoreSessionPreview,
       sessionState,
       setAuthEntryPreviewStatus,
+      signOut,
       signOutPreview,
       toggleRoleEnabledPreview,
+      updateFullName,
     ]
   );
 

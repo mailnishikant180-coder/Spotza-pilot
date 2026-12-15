@@ -29,9 +29,9 @@ export function getSupabaseClient(): SpotzaSupabaseClient | null {
 
   cachedClient = createClient<Database>(config.url, config.anonKey, {
     auth: {
-      persistSession: false,
-      autoRefreshToken: false,
-      detectSessionInUrl: false,
+      persistSession: true,
+      autoRefreshToken: true,
+      detectSessionInUrl: true,
     },
   });
   cachedConfigSignature = signature;

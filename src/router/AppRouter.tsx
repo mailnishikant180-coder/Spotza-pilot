@@ -1,5 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { useAuth } from '@/src/app/AuthContext';
+import { LoadingState } from '@/src/components';
 import {
   AUTH_ROUTES,
   BUSINESS_ROUTES,
@@ -8,6 +9,7 @@ import {
   PUBLIC_ROUTES,
   ROUTE_NAMESPACES,
 } from '@/src/constants/routes';
+import { AdminFeatureSettingsPage } from '@/src/pages/admin/AdminFeatureSettingsPage';
 import { BusinessDashboard } from '@/src/pages/business-partner/BusinessDashboard';
 import { BusinessLayout } from '@/src/pages/business-partner/BusinessLayout';
 import { BusinessProfile } from '@/src/pages/business-partner/BusinessProfile';
@@ -24,6 +26,7 @@ import { OwnerDashboard } from '@/src/pages/individual-owner/OwnerDashboard';
 import { OwnerLayout } from '@/src/pages/individual-owner/OwnerLayout';
 import { OwnerProfile } from '@/src/pages/individual-owner/OwnerProfile';
 import { AboutPage } from '@/src/pages/public/AboutPage';
+import { AccountProfilePage } from '@/src/pages/public/AccountProfilePage';
 import { AuthEntryPlaceholderPage } from '@/src/pages/public/AuthEntryPlaceholderPage';
 import { BusinessPartnersPage } from '@/src/pages/public/BusinessPartnersPage';
 import { ComponentShowcasePage } from '@/src/pages/public/ComponentShowcasePage';
@@ -40,7 +43,17 @@ import { TermsPage } from '@/src/pages/public/TermsPage';
 import { RouteGuard } from './RouteGuard';
 
 function AuthenticatedRoleSelectionRoute() {
-  const { authStatus } = useAuth();
+  const { authStatus, isAuthLoading } = useAuth();
+
+  if (isAuthLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[var(--spotza-warm-white)] px-4">
+        <div className="w-full max-w-md">
+          <LoadingState label="Restoring your SPOTZA session..." />
+        </div>
+      </div>
+    );
+  }
 
   if (authStatus !== 'authenticated') {
     return <Navigate to={AUTH_ROUTES.SIGN_IN} replace />;
@@ -52,7 +65,7 @@ function AuthenticatedRoleSelectionRoute() {
 /**
  * Modular application router.
  * Coexists public marketing pages (Structure 05) with Driver, Individual Owner,
- * Business Partner, and auth-ready entry flows.
+ * Business Partner, Admin, and Supabase Auth-backed account flows.
  */
 export function AppRouter() {
   return (
@@ -100,6 +113,11 @@ export function AppRouter() {
             path={DEV_ROUTES.COMPONENT_SHOWCASE}
             element={<ComponentShowcasePage />}
           />
+        </Route>
+
+        {/* Protected Account Profile Management */}
+        <Route element={<RouteGuard accessLevel="protected" namespace="public" />}>
+          <Route path={AUTH_ROUTES.ACCOUNT} element={<AccountProfilePage />} />
         </Route>
 
         {/* Driver Interface Namespace (Structure 03) */}
@@ -169,10 +187,23 @@ export function AppRouter() {
           </Route>
         </Route>
 
-        <Route element={<RouteGuard accessLevel="protected" namespace="admin" />}>
+        {/* Admin Namespace (Structure 07 — Admin-Controlled Feature Availability) */}
+        <Route
+          element={
+            <RouteGuard
+              accessLevel="protected"
+              namespace="admin"
+              requiredRole="admin"
+            />
+          }
+        >
+          <Route
+            path={ROUTE_NAMESPACES.ADMIN}
+            element={<AdminFeatureSettingsPage />}
+          />
           <Route
             path={`${ROUTE_NAMESPACES.ADMIN}/*`}
-            element={<Navigate to={PUBLIC_ROUTES.HOME} replace />}
+            element={<Navigate to={ROUTE_NAMESPACES.ADMIN} replace />}
           />
         </Route>
 

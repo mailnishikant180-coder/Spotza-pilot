@@ -24,7 +24,11 @@ function readSessionInitialized(): boolean {
 function readStoredRole(): SpotzaUserRole {
   try {
     const raw = window.sessionStorage.getItem(SESSION_ACTIVE_ROLE_KEY);
-    if (raw === 'individual-owner' || raw === 'business-partner') {
+    if (
+      raw === 'individual-owner' ||
+      raw === 'business-partner' ||
+      raw === 'admin'
+    ) {
       return raw;
     }
     return 'driver';

@@ -445,6 +445,31 @@ export type PlatformSettingRow = {
   updated_at: string;
 };
 
+export type FeatureFlagRow = {
+  feature_key: string;
+  feature_name: string;
+  description: string;
+  is_enabled: boolean;
+  updated_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type FeatureFlagInsert = {
+  feature_key: string;
+  feature_name: string;
+  description?: string;
+  is_enabled?: boolean;
+  updated_by?: string | null;
+};
+
+export type FeatureFlagUpdate = {
+  feature_name?: string;
+  description?: string;
+  is_enabled?: boolean;
+  updated_by?: string | null;
+};
+
 export type PublicParkingDiscoveryRow = {
   listing_id: string;
   property_id: string;
@@ -589,6 +614,12 @@ export type Database = {
         Update: Record<string, never>;
         Relationships: [];
       };
+      feature_flags: {
+        Row: FeatureFlagRow;
+        Insert: FeatureFlagInsert;
+        Update: FeatureFlagUpdate;
+        Relationships: [];
+      };
     };
     Views: {
       public_parking_discovery: {
@@ -616,6 +647,12 @@ export type Database = {
           limit_count?: number;
         };
         Returns: NearbyListingResultRow[];
+      };
+      is_feature_enabled: {
+        Args: {
+          target_feature_key: string;
+        };
+        Returns: boolean;
       };
     };
   };

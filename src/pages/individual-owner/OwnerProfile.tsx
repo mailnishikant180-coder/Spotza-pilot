@@ -25,11 +25,13 @@ import {
   Modal,
 } from '@/src/components';
 import { AUTH_ROUTES, OWNER_ROUTES } from '@/src/constants/routes';
+import { AccountManagementSection } from '@/src/components/account/AccountManagementSection';
 import { DEMO_OWNER_LISTINGS } from '@/src/data/hostDemoData';
 
 export function OwnerProfile() {
   const navigate = useNavigate();
-  const { account, customerProfile, ownerProfile, signOutPreview } = useAuth();
+  const { account, customerProfile, ownerProfile, isLiveBackend, signOut } =
+    useAuth();
   const { resetRoleSessionForFreshLaunch } = useRole();
   const [isRoleModalOpen, setIsRoleModalOpen] = useState(false);
   const [isSignOutModalOpen, setIsSignOutModalOpen] = useState(false);
@@ -38,10 +40,10 @@ export function OwnerProfile() {
     (item) => item.ownerAccountId === account?.accountId
   );
 
-  const handleConfirmSignOutPlaceholder = () => {
+  const handleConfirmSignOut = async () => {
     setIsSignOutModalOpen(false);
     resetRoleSessionForFreshLaunch();
-    signOutPreview();
+    await signOut();
     navigate(AUTH_ROUTES.SIGN_IN);
   };
 
@@ -86,10 +88,12 @@ export function OwnerProfile() {
         </div>
       </div>
 
-      <Alert variant="info" title="Account Verification Deferred">
-        Identity and owner verification status placeholders connect in
-        Structure 07. No verified badge is issued before backend verification.
-      </Alert>
+      {!isLiveBackend && (
+        <Alert variant="info" title="Demo Mode Active">
+          Connect Supabase credentials to manage verified owner account details
+          and PostgreSQL-persisted listings.
+        </Alert>
+      )}
 
       <div className="grid gap-6 lg:grid-cols-12">
         <div className="space-y-6 lg:col-span-5">
@@ -260,6 +264,7 @@ export function OwnerProfile() {
               ))}
             </div>
           </Card>
+          <AccountManagementSection />
         </div>
       </div>
 
@@ -271,16 +276,20 @@ export function OwnerProfile() {
       <Modal
         isOpen={isSignOutModalOpen}
         onClose={() => setIsSignOutModalOpen(false)}
-        title="Sign Out Integration Placeholder"
-        description="Structure 07 handles real session revocation."
+        title="Sign Out of SPOTZA"
+        description={
+          isLiveBackend
+            ? 'Ends your active Supabase Auth session.'
+            : 'Switches Demo Mode to signed-out preview.'
+        }
         footer={
           <>
             <Button
               variant="outline"
               size="sm"
-              onClick={handleConfirmSignOutPlaceholder}
+              onClick={() => void handleConfirmSignOut()}
             >
-              Sign Out to /auth
+              Sign Out
             </Button>
             <Button
               variant="primary"
@@ -293,9 +302,8 @@ export function OwnerProfile() {
         }
       >
         <p className="text-sm leading-relaxed text-[var(--spotza-text-secondary)]">
-          Sign Out is a frontend integration placeholder until Structure 07.
-          Confirming transitions the preview session to logged-out and blocks
-          protected owner dashboards until re-authenticated.
+          Signing out revokes your active session and blocks protected owner
+          dashboards until you authenticate again.
         </p>
       </Modal>
     </Container>

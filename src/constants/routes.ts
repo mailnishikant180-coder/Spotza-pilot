@@ -32,6 +32,7 @@ export const PUBLIC_ROUTES = {
 export const AUTH_ROUTES = {
   SIGN_IN: '/auth',
   ROLE_SELECTION: '/role-selection',
+  ACCOUNT: '/account',
 } as const;
 
 /**

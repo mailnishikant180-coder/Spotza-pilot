@@ -23,11 +23,12 @@ import {
   Modal,
 } from '@/src/components';
 import { AUTH_ROUTES, BUSINESS_ROUTES } from '@/src/constants/routes';
+import { AccountManagementSection } from '@/src/components/account/AccountManagementSection';
 import { DEMO_BUSINESS_PROPERTIES } from '@/src/data/hostDemoData';
 
 export function BusinessProfile() {
   const navigate = useNavigate();
-  const { account, businessProfile, customerProfile, signOutPreview } =
+  const { account, businessProfile, customerProfile, isLiveBackend, signOut } =
     useAuth();
   const { resetRoleSessionForFreshLaunch } = useRole();
   const [isRoleModalOpen, setIsRoleModalOpen] = useState(false);
@@ -37,10 +38,10 @@ export function BusinessProfile() {
     (prop) => prop.partnerAccountId === account?.accountId
   );
 
-  const handleConfirmSignOutPlaceholder = () => {
+  const handleConfirmSignOut = async () => {
     setIsSignOutModalOpen(false);
     resetRoleSessionForFreshLaunch();
-    signOutPreview();
+    await signOut();
     navigate(AUTH_ROUTES.SIGN_IN);
   };
 
@@ -85,11 +86,12 @@ export function BusinessProfile() {
         </div>
       </div>
 
-      <Alert variant="info" title="Business Verification Deferred">
-        Business registration and corporate verification are placeholders until
-        Structure 07. No verified business badge is shown prior to real
-        verification.
-      </Alert>
+      {!isLiveBackend && (
+        <Alert variant="info" title="Demo Mode Active">
+          Connect Supabase credentials to link your personal user account with a
+          PostgreSQL-persisted business profile.
+        </Alert>
+      )}
 
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Personal Account Holder Section (Logically Separate) */}
@@ -298,6 +300,7 @@ export function BusinessProfile() {
               ))}
             </div>
           </Card>
+          <AccountManagementSection />
         </div>
       </div>
 
@@ -309,16 +312,20 @@ export function BusinessProfile() {
       <Modal
         isOpen={isSignOutModalOpen}
         onClose={() => setIsSignOutModalOpen(false)}
-        title="Sign Out Integration Placeholder"
-        description="Structure 07 handles real session revocation."
+        title="Sign Out of SPOTZA"
+        description={
+          isLiveBackend
+            ? 'Ends your active Supabase Auth session.'
+            : 'Switches Demo Mode to signed-out preview.'
+        }
         footer={
           <>
             <Button
               variant="outline"
               size="sm"
-              onClick={handleConfirmSignOutPlaceholder}
+              onClick={() => void handleConfirmSignOut()}
             >
-              Sign Out to /auth
+              Sign Out
             </Button>
             <Button
               variant="primary"
@@ -331,9 +338,8 @@ export function BusinessProfile() {
         }
       >
         <p className="text-sm leading-relaxed text-[var(--spotza-text-secondary)]">
-          Sign Out is a frontend integration placeholder until Structure 07.
-          Confirming transitions the preview session to logged-out and blocks
-          protected business dashboards until re-authenticated.
+          Signing out revokes your active session and blocks protected business
+          dashboards until you authenticate again.
         </p>
       </Modal>
     </Container>

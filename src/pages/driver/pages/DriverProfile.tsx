@@ -27,11 +27,13 @@ import {
   Modal,
 } from '@/src/components';
 import { AUTH_ROUTES, DRIVER_ROUTES } from '@/src/constants/routes';
+import { AccountManagementSection } from '@/src/components/account/AccountManagementSection';
 import { useDriverState } from '../context/DriverStateContext';
 
 export function DriverProfile() {
   const navigate = useNavigate();
-  const { authStatus, account, customerProfile, signOutPreview } = useAuth();
+  const { authStatus, isAuthenticated, isLiveBackend, account, customerProfile, signOut } =
+    useAuth();
   const { resetRoleSessionForFreshLaunch } = useRole();
   const {
     vehicles,
@@ -47,10 +49,10 @@ export function DriverProfile() {
   const [isSignOutModalOpen, setIsSignOutModalOpen] = useState(false);
   const [isRoleModalOpen, setIsRoleModalOpen] = useState(false);
 
-  const handleSignOutToAuthEntry = () => {
+  const handleSignOutToAuthEntry = async () => {
     setIsSignOutModalOpen(false);
     resetRoleSessionForFreshLaunch();
-    signOutPreview();
+    await signOut();
     navigate(AUTH_ROUTES.SIGN_IN);
   };
 
@@ -67,8 +69,10 @@ export function DriverProfile() {
               showIcon={false}
             >
               {authStatus === 'authenticated'
-                ? 'Auth-Ready Session'
-                : 'Unauthenticated Preview'}
+                ? isLiveBackend
+                  ? 'Verified Session'
+                  : 'Demo Session'
+                : 'Not Signed In'}
             </Badge>
           </div>
           <p className="mt-1 text-sm text-[var(--spotza-text-secondary)]">
@@ -77,11 +81,12 @@ export function DriverProfile() {
         </div>
       </div>
 
-      <Alert variant="info" title="Structure 07 Authentication Readiness">
-        This profile connects to the shared placeholder account interface
-        prepared for Structure 07. Real sign-in, OTP verification, and token
-        persistence are deferred to Structure 07.
-      </Alert>
+      {!isLiveBackend && (
+        <Alert variant="info" title="Demo Mode Active">
+          Configure Supabase credentials to persist driver profile edits,
+          password changes, and multi-role permissions in PostgreSQL.
+        </Alert>
+      )}
 
       <div className="grid gap-6 lg:grid-cols-12">
         <div className="space-y-6 lg:col-span-5">
@@ -323,6 +328,7 @@ export function DriverProfile() {
               />
             </div>
           </Card>
+          {isAuthenticated && <AccountManagementSection />}
         </div>
       </div>
 
@@ -363,16 +369,20 @@ export function DriverProfile() {
       <Modal
         isOpen={isSignOutModalOpen}
         onClose={() => setIsSignOutModalOpen(false)}
-        title="Sign Out Placeholder"
-        description="Prepared for Structure 07 authentication."
+        title="Sign Out of SPOTZA"
+        description={
+          isLiveBackend
+            ? 'Ends your active Supabase Auth session.'
+            : 'Switches Demo Mode to signed-out preview.'
+        }
         footer={
           <>
             <Button
               variant="outline"
               size="sm"
-              onClick={handleSignOutToAuthEntry}
+              onClick={() => void handleSignOutToAuthEntry()}
             >
-              Sign Out to Auth Entry (/auth)
+              Sign Out
             </Button>
             <Button
               variant="primary"
@@ -385,11 +395,9 @@ export function DriverProfile() {
         }
       >
         <p className="text-sm leading-relaxed text-[var(--spotza-text-secondary)]">
-          Real token revocation and session sign-out will be implemented in
-          Structure 07. Switching between Driver, Individual Owner, and
-          Business Partner roles does not sign you out. You may preview the
-          unauthenticated Sign In / Create Account entry screen or stay in
-          Driver mode.
+          Switching between Driver, Individual Owner, and Business Partner roles
+          does not sign you out. Signing out revokes your active session and
+          returns you to the Sign In screen.
         </p>
       </Modal>
     </Container>

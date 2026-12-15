@@ -6,15 +6,15 @@ import { Alert, Badge, Button, Card, Container } from '@/src/components';
 import type { UserRole } from '@/src/types/account';
 
 interface RoleActivationGateProps {
-  requiredRole: Exclude<UserRole, 'driver'>;
+  requiredRole: Exclude<UserRole, 'driver' | 'admin'>;
   roleTitle: string;
   children: ReactNode;
 }
 
 /**
- * Ensures an owner or business partner role is enabled on the current account
- * before rendering the role dashboard. When not enabled, provides an activation
- * request placeholder without inventing approval or verification.
+ * Ensures an Individual Owner or Business Partner role is enabled on the account
+ * before rendering the role workspace. In live Supabase mode, persists the role
+ * via `user_roles` RLS without creating a separate account or logging out.
  */
 export function RoleActivationGate({
   requiredRole,
@@ -25,9 +25,13 @@ export function RoleActivationGate({
     account,
     enabledRoles,
     pendingRoleRequests,
+    isLiveBackend,
+    enableAccountRole,
     requestRoleActivation,
   } = useAuth();
   const [isRoleModalOpen, setIsRoleModalOpen] = useState(false);
+  const [isActivating, setIsActivating] = useState(false);
+  const [activationError, setActivationError] = useState<string | null>(null);
 
   if (enabledRoles.includes(requiredRole)) {
     return <>{children}</>;
@@ -35,13 +39,33 @@ export function RoleActivationGate({
 
   const isPending = pendingRoleRequests.includes(requiredRole);
 
+  const handleActivate = async () => {
+    setActivationError(null);
+    if (!isLiveBackend) {
+      requestRoleActivation(requiredRole);
+      return;
+    }
+    setIsActivating(true);
+    const res = await enableAccountRole(requiredRole);
+    setIsActivating(false);
+    if (!res.ok) {
+      setActivationError(res.error.message);
+    }
+  };
+
   return (
     <Container maxWidth="md" className="space-y-6 py-10">
       <Alert variant="warning" title={`${roleTitle} Role Not Enabled Yet`}>
         Your account ({account?.accountId ?? 'pending'}) has not activated the{' '}
-        {roleTitle} role yet. Role activation and verification connect to
-        Structure 07.
+        {roleTitle} role yet. Activate it under your single SPOTZA account
+        without creating a duplicate account.
       </Alert>
+
+      {activationError && (
+        <Alert variant="error" title="Could Not Enable Role">
+          {activationError}
+        </Alert>
+      )}
 
       <Card
         padding="lg"
@@ -60,7 +84,9 @@ export function RoleActivationGate({
             <Button
               variant="outline"
               size="sm"
-              leftIcon={<ArrowLeftRight className="h-4 w-4 text-[var(--spotza-emerald)]" />}
+              leftIcon={
+                <ArrowLeftRight className="h-4 w-4 text-[var(--spotza-emerald)]" />
+              }
               onClick={() => setIsRoleModalOpen(true)}
             >
               Switch Role
@@ -68,12 +94,15 @@ export function RoleActivationGate({
             <Button
               variant="primary"
               size="md"
-              disabled={isPending}
-              onClick={() => requestRoleActivation(requiredRole)}
+              isLoading={isActivating}
+              disabled={!isLiveBackend && isPending}
+              onClick={() => void handleActivate()}
             >
-              {isPending
-                ? 'Activation Request Prepared (Structure 07)'
-                : `Request ${roleTitle} Role`}
+              {isLiveBackend
+                ? `Enable ${roleTitle} Role`
+                : isPending
+                  ? 'Activation Request Prepared (Demo Mode)'
+                  : `Request ${roleTitle} Role`}
             </Button>
           </div>
         }
@@ -88,8 +117,9 @@ export function RoleActivationGate({
               className="h-4 w-4 shrink-0 text-[var(--spotza-emerald)]"
               aria-hidden="true"
             />
-            Role approval is not simulated here and will be verified in
-            Structure 07.
+            {isLiveBackend
+              ? 'Enabling adds this role to your account permissions in PostgreSQL (user_roles).'
+              : 'Demo preview mode: connect Supabase credentials to persist role assignments.'}
           </p>
         </div>
       </Card>

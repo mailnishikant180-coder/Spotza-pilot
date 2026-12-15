@@ -3,9 +3,14 @@
  * All ownership relationships use `accountId` rather than email or mobile numbers.
  */
 
-export type UserRole = 'driver' | 'individual-owner' | 'business-partner';
+export type UserRole =
+  | 'driver'
+  | 'individual-owner'
+  | 'business-partner'
+  | 'admin';
 
 export type AuthEntryStatus =
+  | 'checking'
   | 'authenticated'
   | 'logged-out'
   | 'expired'
@@ -18,7 +23,10 @@ export interface UserAccount {
   accountId: string;
   emailPlaceholder: string;
   mobilePlaceholder: string;
-  isPlaceholderIdentity: true;
+  emailVerified?: boolean;
+  phoneVerified?: boolean;
+  accountStatusLabel?: string;
+  isPlaceholderIdentity: boolean;
   createdAtPlaceholder: string;
 }
 
@@ -47,7 +55,7 @@ export interface AccountSessionState {
   enabledRoles: readonly UserRole[];
   pendingRoleRequests: readonly UserRole[];
   activeRole: UserRole;
-  isPlaceholderSession: true;
+  isPlaceholderSession: boolean;
 }
 
 /**

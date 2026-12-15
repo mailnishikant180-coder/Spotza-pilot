@@ -1,4 +1,5 @@
-import { Building2, CarFront, Home } from 'lucide-react';
+import { useState } from 'react';
+import { Building2, CarFront, Home, ShieldCheck } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/src/app/AuthContext';
 import { useRole } from '@/src/app/RoleContext';
@@ -16,8 +17,8 @@ export interface RoleSwitcherModalProps {
   onClose: () => void;
 }
 
-const ROLE_OPTIONS: ReadonlyArray<{
-  role: UserRole;
+const BASE_ROLE_OPTIONS: ReadonlyArray<{
+  role: Exclude<UserRole, 'admin'>;
   title: string;
   description: string;
   targetRoute: string;
@@ -56,11 +57,31 @@ export function RoleSwitcherModal({ isOpen, onClose }: RoleSwitcherModalProps) {
     enabledRoles,
     pendingRoleRequests,
     isAuthenticated,
+    isLiveBackend,
+    enableAccountRole,
     requestRoleActivation,
   } = useAuth();
   const { activeRole, switchRole } = useRole();
+  const [roleActionError, setRoleActionError] = useState<string | null>(null);
+  const [activatingRole, setActivatingRole] = useState<UserRole | null>(null);
 
-  const handleSelectRole = (role: UserRole, targetRoute: string) => {
+  const visibleOptions = enabledRoles.includes('admin')
+    ? [
+        ...BASE_ROLE_OPTIONS,
+        {
+          role: 'admin' as const,
+          title: 'Admin',
+          description:
+            'Manage platform feature availability and administrative controls.',
+          targetRoute: ROUTE_NAMESPACES.ADMIN,
+          icon: ShieldCheck,
+        },
+      ]
+    : BASE_ROLE_OPTIONS;
+
+  const handleSelectRole = async (role: UserRole, targetRoute: string) => {
+    setRoleActionError(null);
+
     if (!isAuthenticated && role !== 'driver') {
       onClose();
       navigate(AUTH_ROUTES.SIGN_IN);
@@ -68,8 +89,24 @@ export function RoleSwitcherModal({ isOpen, onClose }: RoleSwitcherModalProps) {
     }
 
     if (isAuthenticated && !enabledRoles.includes(role)) {
-      requestRoleActivation(role);
-      return;
+      if (role === 'admin') {
+        setRoleActionError(
+          'Admin privileges can only be assigned by an authorized administrator.'
+        );
+        return;
+      }
+      if (isLiveBackend && role !== 'driver') {
+        setActivatingRole(role);
+        const res = await enableAccountRole(role);
+        setActivatingRole(null);
+        if (!res.ok) {
+          setRoleActionError(res.error.message);
+          return;
+        }
+      } else {
+        requestRoleActivation(role);
+        return;
+      }
     }
 
     switchRole(role);
@@ -109,11 +146,17 @@ export function RoleSwitcherModal({ isOpen, onClose }: RoleSwitcherModalProps) {
         {!isAuthenticated && (
           <Alert variant="warning" title="Sign In Required for Owner Roles">
             Protected Individual Owner and Business Partner dashboards require
-            an active authenticated session in Structure 07.
+            an active authenticated session.
           </Alert>
         )}
 
-        {ROLE_OPTIONS.map((option) => {
+        {roleActionError && (
+          <Alert variant="error" title="Role Switch Notice">
+            {roleActionError}
+          </Alert>
+        )}
+
+        {visibleOptions.map((option) => {
           const Icon = option.icon;
           const isCurrent = activeRole === option.role;
           const isEnabled =
@@ -124,7 +167,8 @@ export function RoleSwitcherModal({ isOpen, onClose }: RoleSwitcherModalProps) {
             <button
               key={option.role}
               type="button"
-              onClick={() => handleSelectRole(option.role, option.targetRoute)}
+              disabled={activatingRole === option.role}
+              onClick={() => void handleSelectRole(option.role, option.targetRoute)}
               className={cn(
                 'flex w-full items-start justify-between gap-3 rounded-xl border p-4 text-left transition-colors',
                 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--spotza-emerald)]',
@@ -153,8 +197,10 @@ export function RoleSwitcherModal({ isOpen, onClose }: RoleSwitcherModalProps) {
                     {isEnabled
                       ? option.description
                       : isPending
-                        ? 'Role activation request prepared for Structure 07 verification.'
-                        : 'Role not enabled yet — tap to prepare activation request.'}
+                        ? 'Activation request prepared for demo verification.'
+                        : isLiveBackend
+                          ? 'Tap to enable this role on your SPOTZA account.'
+                          : 'Role not enabled yet — tap to prepare activation request.'}
                   </p>
                 </div>
               </div>
@@ -173,7 +219,7 @@ export function RoleSwitcherModal({ isOpen, onClose }: RoleSwitcherModalProps) {
                 </Badge>
               ) : (
                 <Badge variant="info" showIcon={false}>
-                  Activate
+                  {activatingRole === option.role ? 'Enabling...' : 'Enable'}
                 </Badge>
               )}
             </button>
