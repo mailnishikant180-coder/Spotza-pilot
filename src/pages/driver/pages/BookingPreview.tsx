@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ArrowRight, MapPin } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
@@ -17,6 +17,8 @@ import { DRIVER_ROUTES } from '@/src/constants/routes';
 import { BookingSummary } from '../components/BookingSummary';
 import { VehicleSelector } from '../components/VehicleSelector';
 import { useDriverState } from '../context/DriverStateContext';
+import type { BookingDurationMode } from '../types/driver.types';
+import { calculateEstimatedBookingPrice } from '../utils/parkingFilters';
 
 const TIME_OPTIONS: readonly SelectOption[] = [
   { value: '08:00', label: '08:00 AM' },
@@ -28,15 +30,14 @@ const TIME_OPTIONS: readonly SelectOption[] = [
   { value: '18:00', label: '06:00 PM' },
 ];
 
-const DURATION_OPTIONS: readonly SelectOption[] = [
-  { value: '1', label: '1 hour' },
-  { value: '2', label: '2 hours' },
-  { value: '3', label: '3 hours' },
-  { value: '4', label: '4 hours' },
-  { value: '6', label: '6 hours' },
-  { value: '8', label: '8 hours' },
-  { value: '12', label: '12 hours' },
-  { value: '24', label: '24 hours (Daily cap preview)' },
+const BASE_DURATION_OPTIONS: readonly SelectOption[] = [
+  { value: 'hourly:1', label: '1 hour' },
+  { value: 'hourly:2', label: '2 hours' },
+  { value: 'hourly:3', label: '3 hours' },
+  { value: 'hourly:4', label: '4 hours' },
+  { value: 'hourly:6', label: '6 hours' },
+  { value: 'hourly:8', label: '8 hours' },
+  { value: 'daily:24', label: '24 hours (Daily cap preview)' },
 ];
 
 export function BookingPreview() {
@@ -47,6 +48,7 @@ export function BookingPreview() {
     vehicles,
     defaultVehicle,
     searchCriteria,
+    addDemoPreviewBooking,
   } = useDriverState();
 
   const space = parkingSpaces.find((item) => item.id === id);
@@ -56,8 +58,11 @@ export function BookingPreview() {
   );
   const [entryDate, setEntryDate] = useState(searchCriteria.date);
   const [entryTime, setEntryTime] = useState(searchCriteria.arrivalTime);
+  const [durationMode, setDurationMode] =
+    useState<BookingDurationMode>('hourly');
   const [durationHours, setDurationHours] = useState<number>(3);
   const [isPreviewNoticeOpen, setIsPreviewNoticeOpen] = useState(false);
+  const tapGuardRef = useRef(false);
 
   if (!space) {
     return (
@@ -83,6 +88,67 @@ export function BookingPreview() {
     vehicles.find((vehicle) => vehicle.id === selectedVehicleId) ??
     defaultVehicle;
 
+  const durationOptions: readonly SelectOption[] =
+    typeof space.monthlyRate === 'number'
+      ? [
+          ...BASE_DURATION_OPTIONS,
+          { value: 'monthly:720', label: '1 Month (Monthly demo pass)' },
+        ]
+      : BASE_DURATION_OPTIONS;
+
+  const durationValue = `${durationMode}:${durationHours}`;
+
+  const handleDurationChange = (raw: string) => {
+    const [mode, hoursStr] = raw.split(':') as [BookingDurationMode, string];
+    setDurationMode(mode);
+    setDurationHours(Number(hoursStr));
+  };
+
+  const handleContinuePreview = () => {
+    if (tapGuardRef.current || space.availabilityStatus === 'full') {
+      return;
+    }
+    tapGuardRef.current = true;
+
+    const estimate = calculateEstimatedBookingPrice(
+      space.hourlyRate,
+      space.dailyCap,
+      durationHours,
+      durationMode,
+      space.monthlyRate
+    );
+
+    addDemoPreviewBooking({
+      parkingId: space.id,
+      parkingName: space.name,
+      area: space.area,
+      address: space.address,
+      dateLabel: `${entryDate} (Demo Preview)`,
+      timeRangeLabel:
+        durationMode === 'monthly'
+          ? 'Monthly Demo Pass'
+          : `From ${entryTime} · ${durationHours}h`,
+      durationLabel:
+        durationMode === 'monthly'
+          ? '1 Month'
+          : durationMode === 'daily'
+            ? '24 hours (Daily Cap)'
+            : `${durationHours} ${durationHours === 1 ? 'hour' : 'hours'}`,
+      durationHours,
+      vehicleLabel: selectedVehicle
+        ? selectedVehicle.label
+        : 'Default Demo Vehicle',
+      hourlyRate: space.hourlyRate,
+      estimatedTotal: estimate.total,
+    });
+
+    setIsPreviewNoticeOpen(true);
+
+    window.setTimeout(() => {
+      tapGuardRef.current = false;
+    }, 350);
+  };
+
   return (
     <Container maxWidth="lg" className="space-y-6 py-6 sm:py-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -96,14 +162,14 @@ export function BookingPreview() {
             </Badge>
           </div>
           <p className="mt-1 text-sm text-[var(--spotza-text-secondary)]">
-            Configure schedule and duration to preview estimated pricing.
+            Customize schedule and duration to preview estimated pricing.
           </p>
         </div>
       </div>
 
       <Alert variant="warning" title="Booking Engine Not Yet Connected">
-        This is a frontend preview only. Continuing will not reserve a parking spot,
-        generate a booking ID, or process any payment.
+        This is a frontend preview only. Continuing will not reserve a live
+        parking spot, generate a real booking confirmation, or process any payment.
       </Alert>
 
       <div className="grid gap-6 lg:grid-cols-12 lg:items-start">
@@ -167,9 +233,9 @@ export function BookingPreview() {
 
                 <Select
                   label="Duration"
-                  options={DURATION_OPTIONS}
-                  value={String(durationHours)}
-                  onChange={(e) => setDurationHours(Number(e.target.value))}
+                  options={durationOptions}
+                  value={durationValue}
+                  onChange={(e) => handleDurationChange(e.target.value)}
                 />
               </div>
             </div>
@@ -183,16 +249,20 @@ export function BookingPreview() {
             entryDate={entryDate}
             entryTime={entryTime}
             durationHours={durationHours}
+            durationMode={durationMode}
           />
 
           <Button
             variant="primary"
             size="lg"
             fullWidth
+            disabled={space.availabilityStatus === 'full'}
             rightIcon={<ArrowRight className="h-4 w-4" />}
-            onClick={() => setIsPreviewNoticeOpen(true)}
+            onClick={handleContinuePreview}
           >
-            Continue
+            {space.availabilityStatus === 'full'
+              ? 'Demo Listing Marked Full'
+              : 'Book Parking (Preview)'}
           </Button>
         </div>
       </div>
@@ -201,7 +271,7 @@ export function BookingPreview() {
         isOpen={isPreviewNoticeOpen}
         onClose={() => setIsPreviewNoticeOpen(false)}
         title="Booking Functionality Not Connected"
-        description="Structure 03 provides interface preview only."
+        description="Structure 03 provides frontend interface preview only."
         footer={
           <>
             <Button
@@ -225,12 +295,13 @@ export function BookingPreview() {
         }
       >
         <p className="text-sm leading-relaxed text-[var(--spotza-text-secondary)]">
-          No reservation was created and no payment was processed for{' '}
+          No live reservation was created and no payment was processed for{' '}
           <strong className="text-[var(--spotza-deep-forest)]">
             {space.name}
           </strong>
-          . Real booking confirmation and payment workflows are intentionally deferred
-          to later structures.
+          . A frontend demo preview entry was added to My Bookings; real booking
+          confirmation and payment workflows are intentionally deferred to later
+          structures.
         </p>
       </Modal>
     </Container>

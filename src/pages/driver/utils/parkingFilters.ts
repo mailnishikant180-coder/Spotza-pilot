@@ -1,7 +1,15 @@
 import type {
+  BookingDurationMode,
+  DemoAvailabilityStatus,
   DemoParkingSpace,
   ParkingFilterCriteria,
 } from '../types/driver.types';
+
+const AVAILABILITY_RANK: Record<DemoAvailabilityStatus, number> = {
+  available: 0,
+  limited: 1,
+  full: 2,
+};
 
 /**
  * Pure client-side filtering and sorting helper for demo parking listings.
@@ -89,6 +97,14 @@ export function filterAndSortParkingSpaces(
     case 'distance-asc':
       sorted.sort((a, b) => a.distanceKm - b.distanceKm);
       break;
+    case 'availability':
+      sorted.sort((a, b) => {
+        const rankDiff =
+          AVAILABILITY_RANK[a.availabilityStatus] -
+          AVAILABILITY_RANK[b.availabilityStatus];
+        return rankDiff !== 0 ? rankDiff : a.distanceKm - b.distanceKm;
+      });
+      break;
     case 'recommended':
     default:
       break;
@@ -100,13 +116,43 @@ export function filterAndSortParkingSpaces(
 export function calculateEstimatedBookingPrice(
   hourlyRate: number,
   dailyCap: number,
-  durationHours: number
+  durationHours: number,
+  durationMode: BookingDurationMode = 'hourly',
+  monthlyRate?: number
 ): {
   subtotal: number;
   serviceEstimate: number;
   total: number;
   cappedApplied: boolean;
+  rateLabel: string;
 } {
+  if (durationMode === 'monthly' && typeof monthlyRate === 'number') {
+    const subtotal = monthlyRate;
+    const serviceEstimate = Number((subtotal * 0.05).toFixed(2));
+    const total = Number((subtotal + serviceEstimate).toFixed(2));
+    return {
+      subtotal: Number(subtotal.toFixed(2)),
+      serviceEstimate,
+      total,
+      cappedApplied: false,
+      rateLabel: `Monthly pass (${formatCurrency(monthlyRate)}/mo)`,
+    };
+  }
+
+  if (durationMode === 'daily') {
+    const days = Math.max(1, Math.round(durationHours / 24));
+    const subtotal = dailyCap * days;
+    const serviceEstimate = Number((subtotal * 0.08).toFixed(2));
+    const total = Number((subtotal + serviceEstimate).toFixed(2));
+    return {
+      subtotal: Number(subtotal.toFixed(2)),
+      serviceEstimate,
+      total,
+      cappedApplied: true,
+      rateLabel: `${days} ${days === 1 ? 'day' : 'days'} (${formatCurrency(dailyCap)}/day)`,
+    };
+  }
+
   const rawSubtotal = hourlyRate * durationHours;
   const cappedApplied = durationHours >= 6 && rawSubtotal > dailyCap;
   const subtotal = cappedApplied ? dailyCap : rawSubtotal;
@@ -118,6 +164,7 @@ export function calculateEstimatedBookingPrice(
     serviceEstimate,
     total,
     cappedApplied,
+    rateLabel: `${durationHours} ${durationHours === 1 ? 'hour' : 'hours'} (${formatCurrency(hourlyRate)}/hr)`,
   };
 }
 

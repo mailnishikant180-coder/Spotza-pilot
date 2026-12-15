@@ -46,6 +46,7 @@ const COVERAGE_OPTIONS: readonly SelectOption[] = [
 const SORT_OPTIONS: readonly SelectOption[] = [
   { value: 'recommended', label: 'Recommended (Demo)' },
   { value: 'distance-asc', label: 'Nearest Parking First' },
+  { value: 'availability', label: 'Availability First (Demo)' },
   { value: 'price-asc', label: 'Price: Low to High' },
   { value: 'price-desc', label: 'Price: High to Low' },
 ];

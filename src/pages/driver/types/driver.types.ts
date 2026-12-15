@@ -16,9 +16,14 @@ export type ParkingFacility =
 
 export type ParkingSortOption =
   | 'recommended'
+  | 'distance-asc'
   | 'price-asc'
   | 'price-desc'
-  | 'distance-asc';
+  | 'availability';
+
+export type DemoAvailabilityStatus = 'available' | 'limited' | 'full';
+
+export type BookingDurationMode = 'hourly' | 'daily' | 'monthly';
 
 export interface DemoVehicle {
   id: string;
@@ -36,9 +41,13 @@ export interface DemoParkingSpace {
   address: string;
   hourlyRate: number;
   dailyCap: number;
+  monthlyRate?: number;
   distanceKm: number;
   parkingType: string;
   coverage: ParkingCoverageType;
+  availabilityStatus: DemoAvailabilityStatus;
+  availabilityLabel: string;
+  mapZoneLabel: string;
   compatibleVehicles: readonly VehicleCategory[];
   facilities: readonly ParkingFacility[];
   securityInfo: string;
@@ -77,18 +86,27 @@ export interface ParkingFilterCriteria {
   sortBy: ParkingSortOption;
 }
 
-export type DemoBookingStatus = 'upcoming' | 'past';
+export type DemoBookingStatus =
+  | 'upcoming'
+  | 'active'
+  | 'completed'
+  | 'cancelled';
 
 export interface DemoBookingItem {
   id: string;
   parkingId: string;
   parkingName: string;
   area: string;
+  address: string;
   dateLabel: string;
   timeRangeLabel: string;
+  durationLabel: string;
   durationHours: number;
   vehicleLabel: string;
+  hourlyRate: number;
   estimatedTotal: number;
   status: DemoBookingStatus;
   statusLabel: string;
+  notes?: string;
+  isUserPreviewEntry?: boolean;
 }

@@ -3,7 +3,10 @@ import { Bookmark, MapPin, ShieldCheck, Zap } from 'lucide-react';
 import { Badge, Button, Card, IconButton } from '@/src/components';
 import { cn } from '@/src/utils/cn';
 import { FACILITY_LABELS } from '../data/demoDriverData';
-import type { DemoParkingSpace } from '../types/driver.types';
+import type {
+  DemoAvailabilityStatus,
+  DemoParkingSpace,
+} from '../types/driver.types';
 import { formatCurrency } from '../utils/parkingFilters';
 
 export interface ParkingCardProps {
@@ -14,12 +17,24 @@ export interface ParkingCardProps {
   actionLabel?: string;
 }
 
+function getAvailabilityBadgeVariant(status: DemoAvailabilityStatus) {
+  switch (status) {
+    case 'available':
+      return 'success' as const;
+    case 'limited':
+      return 'warning' as const;
+    case 'full':
+    default:
+      return 'error' as const;
+  }
+}
+
 export function ParkingCard({
   space,
   isSaved,
   onToggleSave,
   onSelect,
-  actionLabel = 'View Details',
+  actionLabel = 'Quick Book & Details',
 }: ParkingCardProps) {
   const [imageError, setImageError] = useState(false);
 
@@ -51,8 +66,11 @@ export function ParkingCard({
           )}
 
           <div className="absolute inset-x-3 top-3 flex items-start justify-between gap-2">
-            <Badge variant="default" showIcon={false} className="bg-[var(--spotza-white)]/95">
-              Demo Listing
+            <Badge
+              variant={getAvailabilityBadgeVariant(space.availabilityStatus)}
+              className="shadow-sm"
+            >
+              {space.availabilityLabel}
             </Badge>
 
             <IconButton
@@ -86,7 +104,7 @@ export function ParkingCard({
               <p className="mt-0.5 flex items-center gap-1.5 text-xs font-medium text-[var(--spotza-text-secondary)]">
                 <MapPin className="h-3.5 w-3.5 shrink-0 text-[var(--spotza-emerald)]" aria-hidden="true" />
                 <span className="truncate tabular-nums">
-                  {space.area} · {space.distanceKm.toFixed(1)} km away (demo distance)
+                  {space.area} · {space.distanceKm.toFixed(1)} km (demo)
                 </span>
               </p>
             </div>
@@ -98,6 +116,11 @@ export function ParkingCard({
                   /hr
                 </span>
               </p>
+              {typeof space.monthlyRate === 'number' && (
+                <p className="text-[11px] font-semibold tabular-nums text-[var(--spotza-secondary-green)]">
+                  {formatCurrency(space.monthlyRate)}/mo
+                </p>
+              )}
             </div>
           </div>
 

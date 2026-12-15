@@ -1,5 +1,10 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
-import { DEV_ROUTES, ROUTE_NAMESPACES } from '@/src/constants/routes';
+import { useRole } from '@/src/app/RoleContext';
+import {
+  DEV_ROUTES,
+  DRIVER_ROUTES,
+  ROUTE_NAMESPACES,
+} from '@/src/constants/routes';
 import { DriverLayout } from '@/src/pages/driver/DriverLayout';
 import { BookingPreview } from '@/src/pages/driver/pages/BookingPreview';
 import { DriverHome } from '@/src/pages/driver/pages/DriverHome';
@@ -10,8 +15,28 @@ import { ParkingResults } from '@/src/pages/driver/pages/ParkingResults';
 import { SavedParking } from '@/src/pages/driver/pages/SavedParking';
 import { VehicleManagement } from '@/src/pages/driver/pages/VehicleManagement';
 import { ComponentShowcasePage } from '@/src/pages/public/ComponentShowcasePage';
-import { FoundationVerificationPage } from '@/src/pages/public/FoundationVerificationPage';
+import { HostRolePlaceholderPage } from '@/src/pages/public/HostRolePlaceholderPage';
+import { RoleSelectionPage } from '@/src/pages/public/RoleSelectionPage';
 import { RouteGuard } from './RouteGuard';
+
+function RootEntryRoute() {
+  const { hasSelectedInitialRole, activeRole } = useRole();
+
+  if (!hasSelectedInitialRole) {
+    return <RoleSelectionPage />;
+  }
+
+  return (
+    <Navigate
+      to={
+        activeRole === 'host'
+          ? ROUTE_NAMESPACES.INDIVIDUAL_OWNER
+          : DRIVER_ROUTES.HOME
+      }
+      replace
+    />
+  );
+}
 
 /**
  * Modular application router.
@@ -25,7 +50,7 @@ export function AppRouter() {
         <Route element={<RouteGuard accessLevel="public" namespace="public" />}>
           <Route
             path={ROUTE_NAMESPACES.PUBLIC}
-            element={<FoundationVerificationPage />}
+            element={<RootEntryRoute />}
           />
           <Route
             path={DEV_ROUTES.COMPONENT_SHOWCASE}
@@ -51,6 +76,7 @@ export function AppRouter() {
           </Route>
         </Route>
 
+        {/* Owner / Business Partner Role Placeholder (Structure 04 Deferred) */}
         <Route
           element={
             <RouteGuard accessLevel="protected" namespace="individual-owner" />
@@ -58,7 +84,7 @@ export function AppRouter() {
         >
           <Route
             path={`${ROUTE_NAMESPACES.INDIVIDUAL_OWNER}/*`}
-            element={<Navigate to={ROUTE_NAMESPACES.PUBLIC} replace />}
+            element={<HostRolePlaceholderPage />}
           />
         </Route>
 
@@ -69,7 +95,7 @@ export function AppRouter() {
         >
           <Route
             path={`${ROUTE_NAMESPACES.BUSINESS_PARTNER}/*`}
-            element={<Navigate to={ROUTE_NAMESPACES.PUBLIC} replace />}
+            element={<HostRolePlaceholderPage />}
           />
         </Route>
 
@@ -80,7 +106,7 @@ export function AppRouter() {
           />
         </Route>
 
-        {/* Safe fallback to foundation verification screen */}
+        {/* Safe fallback to root entry */}
         <Route
           path="*"
           element={<Navigate to={ROUTE_NAMESPACES.PUBLIC} replace />}

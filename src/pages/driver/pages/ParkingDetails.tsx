@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Bookmark,
@@ -16,14 +16,52 @@ import {
   Container,
   Divider,
   EmptyState,
+  Modal,
 } from '@/src/components';
 import { DRIVER_ROUTES } from '@/src/constants/routes';
+import { cn } from '@/src/utils/cn';
+import { VehicleSelector } from '../components/VehicleSelector';
 import { useDriverState } from '../context/DriverStateContext';
 import {
   FACILITY_LABELS,
   VEHICLE_CATEGORY_LABELS,
 } from '../data/demoDriverData';
-import { formatCurrency } from '../utils/parkingFilters';
+import type {
+  BookingDurationMode,
+  DemoAvailabilityStatus,
+  DemoBookingItem,
+} from '../types/driver.types';
+import {
+  calculateEstimatedBookingPrice,
+  formatCurrency,
+} from '../utils/parkingFilters';
+
+interface QuickDurationPreset {
+  id: string;
+  label: string;
+  mode: BookingDurationMode;
+  hours: number;
+}
+
+const HOURLY_AND_DAILY_PRESETS: readonly QuickDurationPreset[] = [
+  { id: '1h', label: '1 hr', mode: 'hourly', hours: 1 },
+  { id: '2h', label: '2 hrs', mode: 'hourly', hours: 2 },
+  { id: '3h', label: '3 hrs', mode: 'hourly', hours: 3 },
+  { id: '6h', label: '6 hrs', mode: 'hourly', hours: 6 },
+  { id: '1d', label: '1 Day', mode: 'daily', hours: 24 },
+];
+
+function getAvailabilityBadgeVariant(status: DemoAvailabilityStatus) {
+  switch (status) {
+    case 'available':
+      return 'success' as const;
+    case 'limited':
+      return 'warning' as const;
+    case 'full':
+    default:
+      return 'error' as const;
+  }
+}
 
 export function ParkingDetails() {
   const { id } = useParams<{ id: string }>();
@@ -33,9 +71,22 @@ export function ParkingDetails() {
     isParkingSaved,
     toggleSavedParking,
     recordViewedParking,
+    vehicles,
+    defaultVehicle,
+    searchCriteria,
+    addDemoPreviewBooking,
   } = useDriverState();
 
   const [imageError, setImageError] = useState(false);
+  const [selectedVehicleId, setSelectedVehicleId] = useState<string | null>(
+    defaultVehicle?.id ?? vehicles[0]?.id ?? null
+  );
+  const [selectedPresetId, setSelectedPresetId] = useState<string>('2h');
+  const [createdPreviewBooking, setCreatedPreviewBooking] =
+    useState<DemoBookingItem | null>(null);
+  const [isSummaryModalOpen, setIsSummaryModalOpen] = useState(false);
+  const [isSubmittingPreview, setIsSubmittingPreview] = useState(false);
+  const tapGuardRef = useRef(false);
 
   const space = parkingSpaces.find((item) => item.id === id);
 
@@ -44,6 +95,26 @@ export function ParkingDetails() {
       recordViewedParking(space.id);
     }
   }, [space, recordViewedParking]);
+
+  useEffect(() => {
+    if (!selectedVehicleId && defaultVehicle) {
+      setSelectedVehicleId(defaultVehicle.id);
+    }
+  }, [defaultVehicle, selectedVehicleId]);
+
+  const durationPresets = useMemo<readonly QuickDurationPreset[]>(() => {
+    if (space && typeof space.monthlyRate === 'number') {
+      return [
+        ...HOURLY_AND_DAILY_PRESETS,
+        { id: '1m', label: '1 Month', mode: 'monthly', hours: 720 },
+      ];
+    }
+    return HOURLY_AND_DAILY_PRESETS;
+  }, [space]);
+
+  const activePreset =
+    durationPresets.find((preset) => preset.id === selectedPresetId) ??
+    durationPresets[1];
 
   if (!space) {
     return (
@@ -66,12 +137,68 @@ export function ParkingDetails() {
   }
 
   const saved = isParkingSaved(space.id);
+  const selectedVehicle =
+    vehicles.find((vehicle) => vehicle.id === selectedVehicleId) ??
+    defaultVehicle;
+
+  const estimate = calculateEstimatedBookingPrice(
+    space.hourlyRate,
+    space.dailyCap,
+    activePreset.hours,
+    activePreset.mode,
+    space.monthlyRate
+  );
+
+  const isSpaceFull = space.availabilityStatus === 'full';
+
+  const handleQuickBook = () => {
+    if (tapGuardRef.current || isSubmittingPreview || isSpaceFull) {
+      return;
+    }
+    tapGuardRef.current = true;
+    setIsSubmittingPreview(true);
+
+    const previewItem = addDemoPreviewBooking({
+      parkingId: space.id,
+      parkingName: space.name,
+      area: space.area,
+      address: space.address,
+      dateLabel: `${searchCriteria.date} (Demo Preview)`,
+      timeRangeLabel:
+        activePreset.mode === 'monthly'
+          ? 'Monthly Demo Pass'
+          : activePreset.mode === 'daily'
+            ? `From ${searchCriteria.arrivalTime} · 24h`
+            : `From ${searchCriteria.arrivalTime} · ${activePreset.label}`,
+      durationLabel:
+        activePreset.mode === 'monthly'
+          ? '1 Month'
+          : activePreset.mode === 'daily'
+            ? '24 hours (Daily Cap)'
+            : activePreset.label,
+      durationHours: activePreset.hours,
+      vehicleLabel: selectedVehicle
+        ? selectedVehicle.label
+        : 'Default Demo Vehicle',
+      hourlyRate: space.hourlyRate,
+      estimatedTotal: estimate.total,
+    });
+
+    setCreatedPreviewBooking(previewItem);
+    setIsSummaryModalOpen(true);
+
+    window.setTimeout(() => {
+      tapGuardRef.current = false;
+      setIsSubmittingPreview(false);
+    }, 350);
+  };
 
   return (
     <Container maxWidth="lg" className="space-y-6 py-6 sm:py-8">
       <Alert variant="info" title="Demo Parking Information">
-        This page presents placeholder details for a sample SPOTZA parking location.
-        Live availability and booking confirmation are not active.
+        This page presents sample SPOTZA listing details and a minimum-tap
+        booking preview. Live availability, real reservations, and payments are
+        not active.
       </Alert>
 
       <div className="grid gap-6 lg:grid-cols-12 lg:items-start">
@@ -94,9 +221,12 @@ export function ParkingDetails() {
                 </div>
               )}
 
-              <div className="absolute top-4 left-4">
-                <Badge variant="default" showIcon={false} className="bg-[var(--spotza-white)]/95">
-                  Demo Listing
+              <div className="absolute top-4 left-4 flex flex-wrap gap-2">
+                <Badge
+                  variant={getAvailabilityBadgeVariant(space.availabilityStatus)}
+                  className="shadow-sm"
+                >
+                  {space.availabilityLabel}
                 </Badge>
               </div>
             </div>
@@ -120,6 +250,35 @@ export function ParkingDetails() {
                   {space.coverage === 'covered' ? 'Covered' : 'Uncovered'} ·{' '}
                   {space.parkingType}
                 </Badge>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 rounded-xl bg-[var(--spotza-warm-white)] p-3.5 sm:grid-cols-3">
+                <div>
+                  <p className="text-[11px] font-semibold text-[var(--spotza-text-secondary)]">
+                    Hourly (Demo)
+                  </p>
+                  <p className="text-base font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
+                    {formatCurrency(space.hourlyRate)}/hr
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[11px] font-semibold text-[var(--spotza-text-secondary)]">
+                    Daily Cap (Demo)
+                  </p>
+                  <p className="text-base font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
+                    {formatCurrency(space.dailyCap)}/day
+                  </p>
+                </div>
+                {typeof space.monthlyRate === 'number' && (
+                  <div>
+                    <p className="text-[11px] font-semibold text-[var(--spotza-text-secondary)]">
+                      Monthly (Demo)
+                    </p>
+                    <p className="text-base font-extrabold tabular-nums text-[var(--spotza-secondary-green)]">
+                      {formatCurrency(space.monthlyRate)}/mo
+                    </p>
+                  </div>
+                )}
               </div>
 
               <p className="text-sm leading-relaxed text-[var(--spotza-text-secondary)]">
@@ -226,54 +385,126 @@ export function ParkingDetails() {
           </Card>
         </div>
 
-        {/* Sticky Desktop Action & Rate Card */}
+        {/* Minimum-Tap Quick Booking Card */}
         <div className="lg:col-span-5 lg:sticky lg:top-24">
           <Card
             header={
               <div className="flex items-baseline justify-between gap-3">
                 <div>
                   <span className="text-xs font-semibold text-[var(--spotza-text-secondary)]">
-                    Demo Rate
+                    Quick Booking Preview
                   </span>
                   <p className="text-2xl font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
-                    {formatCurrency(space.hourlyRate)}
-                    <span className="text-sm font-medium text-[var(--spotza-text-secondary)]">
+                    {formatCurrency(estimate.total)}
+                    <span className="text-xs font-semibold text-[var(--spotza-text-secondary)]">
                       {' '}
-                      / hour
+                      est. total
                     </span>
                   </p>
                 </div>
-                <span className="text-xs font-semibold tabular-nums text-[var(--spotza-secondary-green)]">
-                  Daily cap {formatCurrency(space.dailyCap)}
-                </span>
+                <Badge
+                  variant={getAvailabilityBadgeVariant(space.availabilityStatus)}
+                >
+                  {space.availabilityLabel}
+                </Badge>
               </div>
             }
           >
-            <div className="space-y-4">
-              <div className="space-y-2 rounded-xl bg-[var(--spotza-warm-white)] p-3.5 text-xs text-[var(--spotza-text-secondary)]">
-                <p className="font-semibold text-[var(--spotza-deep-forest)]">
-                  Distance: {space.distanceKm.toFixed(1)} km (demo estimate)
+            <div className="space-y-5">
+              <div>
+                <p className="mb-2 text-xs font-bold text-[var(--spotza-text-secondary)]">
+                  Select Duration
                 </p>
-                <p>
-                  Continuing opens the Booking Interface Preview to estimate your
-                  parking duration and total.
+                <div className="grid grid-cols-3 gap-2">
+                  {durationPresets.map((preset) => {
+                    const selected = preset.id === activePreset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => setSelectedPresetId(preset.id)}
+                        aria-pressed={selected}
+                        className={cn(
+                          'min-h-[44px] rounded-xl border px-2.5 py-2 text-xs font-bold transition-colors',
+                          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--spotza-emerald)]',
+                          selected
+                            ? 'border-[var(--spotza-emerald)] bg-[var(--spotza-mint)] text-[var(--spotza-deep-forest)]'
+                            : 'border-[var(--spotza-deep-forest)]/15 bg-[var(--spotza-white)] text-[var(--spotza-text-secondary)] hover:text-[var(--spotza-deep-forest)]'
+                        )}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <VehicleSelector
+                label="Saved Vehicle (Auto-Selected)"
+                vehicles={vehicles}
+                selectedVehicleId={selectedVehicle?.id ?? null}
+                onSelectVehicle={(vehicle) => setSelectedVehicleId(vehicle.id)}
+                onManageVehicles={() => navigate(DRIVER_ROUTES.VEHICLES)}
+              />
+
+              <div className="space-y-1.5 rounded-xl bg-[var(--spotza-warm-white)] p-3.5 text-xs">
+                <div className="flex items-center justify-between text-[var(--spotza-text-secondary)]">
+                  <span>{estimate.rateLabel}</span>
+                  <span className="font-semibold tabular-nums text-[var(--spotza-text-primary)]">
+                    {formatCurrency(estimate.subtotal)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-[var(--spotza-text-secondary)]">
+                  <span>Demo Service Fee</span>
+                  <span className="font-semibold tabular-nums text-[var(--spotza-text-primary)]">
+                    {formatCurrency(estimate.serviceEstimate)}
+                  </span>
+                </div>
+                <Divider spacing="sm" />
+                <div className="flex items-center justify-between text-sm font-extrabold text-[var(--spotza-deep-forest)]">
+                  <span>Estimated Total</span>
+                  <span className="tabular-nums">{formatCurrency(estimate.total)}</span>
+                </div>
+                <p className="pt-1 text-[11px] text-[var(--spotza-text-secondary)]">
+                  Distance: {space.distanceKm.toFixed(1)} km (demo) · Entry:{' '}
+                  {searchCriteria.date} at {searchCriteria.arrivalTime}
                 </p>
               </div>
 
-              <div className="flex flex-col gap-3">
+              {isSpaceFull && (
+                <Alert variant="warning" title="Demo Listing Marked Full">
+                  This sample listing is set to Demo Full to illustrate
+                  unavailable capacity. Choose another space or preview custom
+                  dates below.
+                </Alert>
+              )}
+
+              <div className="flex flex-col gap-2.5">
                 <Button
                   variant="primary"
                   size="lg"
                   fullWidth
+                  disabled={isSpaceFull || isSubmittingPreview}
+                  isLoading={isSubmittingPreview}
+                  loadingText="Preparing Preview..."
                   rightIcon={<ArrowRight className="h-4 w-4" />}
-                  onClick={() => navigate(`/driver/parking/${space.id}/preview`)}
+                  onClick={handleQuickBook}
                 >
-                  Continue to Booking Preview
+                  Book Parking
                 </Button>
 
                 <Button
-                  variant={saved ? 'secondary' : 'outline'}
-                  size="md"
+                  variant="outline"
+                  size="sm"
+                  fullWidth
+                  onClick={() => navigate(`/driver/parking/${space.id}/preview`)}
+                >
+                  Customize Date &amp; Entry Time
+                </Button>
+
+                <Button
+                  variant={saved ? 'secondary' : 'ghost'}
+                  size="sm"
                   fullWidth
                   leftIcon={
                     <Bookmark
@@ -293,6 +524,80 @@ export function ParkingDetails() {
           </Card>
         </div>
       </div>
+
+      <Modal
+        isOpen={isSummaryModalOpen}
+        onClose={() => setIsSummaryModalOpen(false)}
+        title="Booking Preview Summary"
+        description="Frontend booking preview only — no live reservation or payment."
+        footer={
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setIsSummaryModalOpen(false)}
+            >
+              Back to Space
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => {
+                setIsSummaryModalOpen(false);
+                navigate(DRIVER_ROUTES.BOOKINGS);
+              }}
+            >
+              View in My Bookings
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <Alert variant="warning" title="Booking & Payment Not Connected">
+            This demo summary previews the SPOTZA quick-booking experience. No
+            real parking bay was reserved and no payment was charged.
+          </Alert>
+
+          {createdPreviewBooking && (
+            <div className="space-y-2.5 rounded-xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-warm-white)] p-4 text-sm">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[var(--spotza-text-secondary)]">Space</span>
+                <span className="font-bold text-[var(--spotza-deep-forest)]">
+                  {createdPreviewBooking.parkingName}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[var(--spotza-text-secondary)]">Vehicle</span>
+                <span className="font-semibold text-[var(--spotza-deep-forest)]">
+                  {createdPreviewBooking.vehicleLabel}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[var(--spotza-text-secondary)]">Duration</span>
+                <span className="font-semibold text-[var(--spotza-deep-forest)]">
+                  {createdPreviewBooking.durationLabel}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[var(--spotza-text-secondary)]">Schedule</span>
+                <span className="font-semibold tabular-nums text-[var(--spotza-deep-forest)]">
+                  {createdPreviewBooking.dateLabel} ·{' '}
+                  {createdPreviewBooking.timeRangeLabel}
+                </span>
+              </div>
+              <Divider spacing="sm" />
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-[var(--spotza-deep-forest)]">
+                  Estimated Total
+                </span>
+                <span className="text-lg font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
+                  {formatCurrency(createdPreviewBooking.estimatedTotal)}
+                </span>
+              </div>
+            </div>
+          )}
+        </div>
+      </Modal>
     </Container>
   );
 }

@@ -1,5 +1,13 @@
-import { useRef } from 'react';
-import { ArrowRight, Bookmark, Compass, MapPin, Navigation } from 'lucide-react';
+import { useMemo, useRef } from 'react';
+import {
+  ArrowRight,
+  Bookmark,
+  CalendarCheck2,
+  Clock,
+  Compass,
+  MapPin,
+  Navigation,
+} from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import {
   Alert,
@@ -17,6 +25,7 @@ import { ParkingSearchBar } from '../components/ParkingSearchBar';
 import { VehicleSelector } from '../components/VehicleSelector';
 import { useDriverState } from '../context/DriverStateContext';
 import { POPULAR_DEMO_LOCATIONS } from '../data/demoDriverData';
+import { formatCurrency } from '../utils/parkingFilters';
 
 export function DriverHome() {
   const navigate = useNavigate();
@@ -34,11 +43,20 @@ export function DriverHome() {
     vehicles,
     defaultVehicle,
     setDefaultVehicle,
+    demoBookings,
   } = useDriverState();
 
   const recentlyViewedSpaces = recentlyViewedIds
     .map((id) => parkingSpaces.find((space) => space.id === id))
     .filter((space): space is NonNullable<typeof space> => Boolean(space));
+
+  const upcomingOrActiveBooking = useMemo(
+    () =>
+      demoBookings.find((item) => item.status === 'active') ??
+      demoBookings.find((item) => item.status === 'upcoming') ??
+      null,
+    [demoBookings]
+  );
 
   const handleSearchSubmit = () => {
     navigate(DRIVER_ROUTES.SEARCH);
@@ -76,7 +94,7 @@ export function DriverHome() {
             </h1>
             <p className="max-w-xl text-sm text-[var(--spotza-text-secondary)] sm:text-base">
               Explore sample parking locations, filter by vehicle compatibility, and
-              preview estimated rates across SPOTZA demo listings.
+              preview instant parking rates across SPOTZA demo listings.
             </p>
           </div>
 
@@ -102,8 +120,9 @@ export function DriverHome() {
         </div>
 
         <Alert variant="info" title="Demo Environment Notice">
-          All parking spaces, distances, and rates below are simulated demo data for
-          interface verification. Live availability is not connected.
+          All parking spaces, distances, and availability statuses below are
+          simulated demo data for interface verification. Live availability is not
+          connected.
         </Alert>
 
         <DriverLocationControl
@@ -172,6 +191,107 @@ export function DriverHome() {
             />
           </div>
         </Card>
+      </section>
+
+      {/* Upcoming Booking Summary */}
+      <section aria-labelledby="upcoming-summary-heading" className="space-y-4">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <CalendarCheck2
+              className="h-5 w-5 text-[var(--spotza-emerald)]"
+              aria-hidden="true"
+            />
+            <h2
+              id="upcoming-summary-heading"
+              className="text-lg font-bold text-[var(--spotza-deep-forest)] sm:text-xl"
+            >
+              Upcoming Booking Summary (Demo)
+            </h2>
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            rightIcon={<ArrowRight className="h-4 w-4" />}
+            onClick={() => navigate(DRIVER_ROUTES.BOOKINGS)}
+          >
+            All Bookings ({demoBookings.length})
+          </Button>
+        </div>
+
+        {upcomingOrActiveBooking ? (
+          <Card padding="md" className="border-[var(--spotza-emerald)]/25">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge
+                    variant={
+                      upcomingOrActiveBooking.status === 'active'
+                        ? 'success'
+                        : 'info'
+                    }
+                  >
+                    {upcomingOrActiveBooking.statusLabel}
+                  </Badge>
+                  <span className="text-xs font-medium text-[var(--spotza-text-secondary)]">
+                    {upcomingOrActiveBooking.area}
+                  </span>
+                </div>
+                <h3 className="text-base font-bold text-[var(--spotza-deep-forest)]">
+                  {upcomingOrActiveBooking.parkingName}
+                </h3>
+                <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--spotza-text-secondary)] sm:text-sm">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Clock
+                      className="h-3.5 w-3.5 text-[var(--spotza-emerald)]"
+                      aria-hidden="true"
+                    />
+                    <span className="tabular-nums">
+                      {upcomingOrActiveBooking.dateLabel} ·{' '}
+                      {upcomingOrActiveBooking.timeRangeLabel}
+                    </span>
+                  </span>
+                  <span>·</span>
+                  <span>{upcomingOrActiveBooking.vehicleLabel}</span>
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3 sm:justify-end">
+                <div className="text-left sm:text-right">
+                  <p className="text-[11px] font-semibold text-[var(--spotza-text-secondary)]">
+                    Estimated Total
+                  </p>
+                  <p className="text-lg font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
+                    {formatCurrency(upcomingOrActiveBooking.estimatedTotal)}
+                  </p>
+                </div>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  rightIcon={<ArrowRight className="h-4 w-4" />}
+                  onClick={() => navigate(DRIVER_ROUTES.BOOKINGS)}
+                >
+                  Open My Bookings
+                </Button>
+              </div>
+            </div>
+          </Card>
+        ) : (
+          <Card padding="md">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-sm text-[var(--spotza-text-secondary)]">
+                No upcoming or active demo bookings right now. Select any parking
+                listing to preview a quick booking.
+              </p>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => navigate(DRIVER_ROUTES.SEARCH)}
+              >
+                Explore Demo Parking
+              </Button>
+            </div>
+          </Card>
+        )}
       </section>
 
       {/* Popular Demo Locations */}

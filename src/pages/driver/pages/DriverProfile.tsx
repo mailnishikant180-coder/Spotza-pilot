@@ -1,14 +1,18 @@
 import { useState } from 'react';
 import {
+  ArrowLeftRight,
   ArrowRight,
+  Bookmark,
   CalendarCheck2,
   CarFront,
   HelpCircle,
+  LogOut,
   Mail,
   Phone,
   Settings,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import { useRole } from '@/src/app/RoleContext';
 import {
   Alert,
   Avatar,
@@ -20,16 +24,34 @@ import {
   Divider,
   Modal,
 } from '@/src/components';
-import { DRIVER_ROUTES } from '@/src/constants/routes';
+import { DRIVER_ROUTES, ROUTE_NAMESPACES } from '@/src/constants/routes';
 import { useDriverState } from '../context/DriverStateContext';
 
 export function DriverProfile() {
   const navigate = useNavigate();
-  const { vehicles, defaultVehicle, demoBookings, notify } = useDriverState();
+  const { switchRole, resetRoleSessionForFreshLaunch } = useRole();
+  const {
+    vehicles,
+    defaultVehicle,
+    savedParkingIds,
+    demoBookings,
+    notify,
+  } = useDriverState();
 
   const [evPreferred, setEvPreferred] = useState(true);
   const [coveredPreferred, setCoveredPreferred] = useState(false);
   const [isHelpModalOpen, setIsHelpModalOpen] = useState(false);
+  const [isSignOutModalOpen, setIsSignOutModalOpen] = useState(false);
+
+  const handleSwitchToHost = () => {
+    switchRole('host');
+    notify(
+      'info',
+      'Switched to Owner / Partner Mode',
+      'Your driver vehicles, saved spots, and demo bookings remain preserved.'
+    );
+    navigate(ROUTE_NAMESPACES.INDIVIDUAL_OWNER);
+  };
 
   return (
     <Container maxWidth="lg" className="space-y-6 py-6 sm:py-8">
@@ -44,14 +66,14 @@ export function DriverProfile() {
             </Badge>
           </div>
           <p className="mt-1 text-sm text-[var(--spotza-text-secondary)]">
-            Profile layout, vehicle &amp; booking shortcuts, and placeholder settings.
+            Account overview, shortcuts, multi-role switching, and preferences.
           </p>
         </div>
       </div>
 
       <Alert variant="info" title="Authentication Not Connected">
-        This profile displays placeholder driver details only. Account sign-in and
-        persistent personal data storage are not implemented in Structure 03.
+        This profile displays placeholder account details only. Real sign-in and
+        persistent user authentication are deferred beyond Structure 03.
       </Alert>
 
       <div className="grid gap-6 lg:grid-cols-12">
@@ -65,7 +87,7 @@ export function DriverProfile() {
                     Alex Mercer (Demo)
                   </h2>
                   <p className="text-xs font-medium text-[var(--spotza-secondary-green)]">
-                    SPOTZA Driver Preview Account
+                    SPOTZA Single-Account Preview
                   </p>
                 </div>
               </div>
@@ -90,6 +112,49 @@ export function DriverProfile() {
                   +1 (000) 000-0199 · Contact placeholder
                 </span>
               </div>
+            </div>
+          </Card>
+
+          <Card
+            header={
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-2 text-base font-bold text-[var(--spotza-deep-forest)]">
+                  <ArrowLeftRight
+                    className="h-4 w-4 text-[var(--spotza-emerald)]"
+                    aria-hidden="true"
+                  />
+                  Multi-Role Switching
+                </span>
+                <Badge variant="success" showIcon={false}>
+                  Driver Active
+                </Badge>
+              </div>
+            }
+          >
+            <p className="text-sm leading-relaxed text-[var(--spotza-text-secondary)]">
+              Use both Driver and Owner / Business Partner modes from the same
+              account without signing out. Your vehicles, saved spaces, and
+              bookings stay preserved.
+            </p>
+            <div className="mt-4 flex flex-col gap-2.5">
+              <Button
+                variant="secondary"
+                size="sm"
+                fullWidth
+                leftIcon={<ArrowLeftRight className="h-4 w-4 text-[var(--spotza-emerald)]" />}
+                onClick={handleSwitchToHost}
+              >
+                Switch to Owner / Business Partner
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                fullWidth
+                leftIcon={<LogOut className="h-4 w-4" />}
+                onClick={() => setIsSignOutModalOpen(true)}
+              >
+                Sign Out (Placeholder)
+              </Button>
             </div>
           </Card>
 
@@ -123,7 +188,7 @@ export function DriverProfile() {
         </div>
 
         <div className="space-y-6 lg:col-span-7">
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-3">
             <Card
               interactive
               onClick={() => navigate(DRIVER_ROUTES.VEHICLES)}
@@ -131,7 +196,7 @@ export function DriverProfile() {
                 <div className="flex items-center justify-between">
                   <span className="inline-flex items-center gap-2 text-sm font-bold text-[var(--spotza-deep-forest)]">
                     <CarFront className="h-4 w-4 text-[var(--spotza-emerald)]" />
-                    Saved Vehicles
+                    Vehicles
                   </span>
                   <Badge variant="success" showIcon={false}>
                     {vehicles.length}
@@ -140,13 +205,13 @@ export function DriverProfile() {
               }
             >
               <p className="text-xs text-[var(--spotza-text-secondary)]">
-                Active default:{' '}
+                Default:{' '}
                 <strong className="text-[var(--spotza-deep-forest)]">
-                  {defaultVehicle ? defaultVehicle.label : 'None selected'}
+                  {defaultVehicle ? defaultVehicle.label : 'None'}
                 </strong>
               </p>
               <div className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-[var(--spotza-secondary-green)]">
-                <span>Manage demo garage</span>
+                <span>Manage garage</span>
                 <ArrowRight className="h-3.5 w-3.5" />
               </div>
             </Card>
@@ -158,7 +223,7 @@ export function DriverProfile() {
                 <div className="flex items-center justify-between">
                   <span className="inline-flex items-center gap-2 text-sm font-bold text-[var(--spotza-deep-forest)]">
                     <CalendarCheck2 className="h-4 w-4 text-[var(--spotza-emerald)]" />
-                    My Bookings
+                    Bookings
                   </span>
                   <Badge variant="default" showIcon={false}>
                     {demoBookings.length}
@@ -167,10 +232,34 @@ export function DriverProfile() {
               }
             >
               <p className="text-xs text-[var(--spotza-text-secondary)]">
-                Inspect upcoming and past demo parking summaries.
+                Upcoming, active, completed &amp; cancelled demos.
               </p>
               <div className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-[var(--spotza-secondary-green)]">
-                <span>View demo bookings</span>
+                <span>View bookings</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </div>
+            </Card>
+
+            <Card
+              interactive
+              onClick={() => navigate(DRIVER_ROUTES.SAVED)}
+              header={
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-2 text-sm font-bold text-[var(--spotza-deep-forest)]">
+                    <Bookmark className="h-4 w-4 text-[var(--spotza-emerald)]" />
+                    Saved Spots
+                  </span>
+                  <Badge variant="info" showIcon={false}>
+                    {savedParkingIds.length}
+                  </Badge>
+                </div>
+              }
+            >
+              <p className="text-xs text-[var(--spotza-text-secondary)]">
+                Quick-access bookmarked parking locations.
+              </p>
+              <div className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-[var(--spotza-secondary-green)]">
+                <span>View saved</span>
                 <ArrowRight className="h-3.5 w-3.5" />
               </div>
             </Card>
@@ -239,15 +328,50 @@ export function DriverProfile() {
       >
         <div className="space-y-3 text-sm text-[var(--spotza-text-secondary)]">
           <p>
-            This SPOTZA Driver Interface preview demonstrates navigation, search
-            filtering, vehicle garage CRUD, saved spaces, and booking price previews
-            using local frontend state only.
+            This SPOTZA Driver Interface preview demonstrates multi-role entry,
+            search filtering, vehicle garage CRUD, saved spaces, quick booking
+            previews, and categorized booking history using local frontend state.
           </p>
           <p>
             Live customer support chat, phone callbacks, and dispute tickets will be
             connected alongside backend services in future structures.
           </p>
         </div>
+      </Modal>
+
+      <Modal
+        isOpen={isSignOutModalOpen}
+        onClose={() => setIsSignOutModalOpen(false)}
+        title="Sign Out Placeholder"
+        description="Authentication is not connected in Structure 03."
+        footer={
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setIsSignOutModalOpen(false);
+                resetRoleSessionForFreshLaunch();
+                navigate(ROUTE_NAMESPACES.PUBLIC);
+              }}
+            >
+              Return to Role Selection
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => setIsSignOutModalOpen(false)}
+            >
+              Stay in Driver Mode
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm leading-relaxed text-[var(--spotza-text-secondary)]">
+          No live account session is active yet. Switching between Driver and
+          Owner/Partner roles does not require signing out. You may stay in
+          Driver mode or return to the fresh-launch Role Selection screen.
+        </p>
       </Modal>
     </Container>
   );

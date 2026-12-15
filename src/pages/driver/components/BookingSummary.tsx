@@ -1,5 +1,9 @@
 import { Badge, Card, Divider } from '@/src/components';
-import type { DemoParkingSpace, DemoVehicle } from '../types/driver.types';
+import type {
+  BookingDurationMode,
+  DemoParkingSpace,
+  DemoVehicle,
+} from '../types/driver.types';
 import {
   calculateEstimatedBookingPrice,
   formatCurrency,
@@ -11,6 +15,7 @@ export interface BookingSummaryProps {
   entryDate: string;
   entryTime: string;
   durationHours: number;
+  durationMode?: BookingDurationMode;
 }
 
 export function BookingSummary({
@@ -19,12 +24,22 @@ export function BookingSummary({
   entryDate,
   entryTime,
   durationHours,
+  durationMode = 'hourly',
 }: BookingSummaryProps) {
   const estimate = calculateEstimatedBookingPrice(
     space.hourlyRate,
     space.dailyCap,
-    durationHours
+    durationHours,
+    durationMode,
+    space.monthlyRate
   );
+
+  const durationText =
+    durationMode === 'monthly'
+      ? '1 Month (Demo Pass)'
+      : durationMode === 'daily'
+        ? '24 hours (Daily Cap)'
+        : `${durationHours} ${durationHours === 1 ? 'hour' : 'hours'}`;
 
   return (
     <Card
@@ -64,7 +79,7 @@ export function BookingSummary({
         <div className="flex items-start justify-between gap-3">
           <span className="text-[var(--spotza-text-secondary)]">Duration</span>
           <span className="text-right font-semibold tabular-nums text-[var(--spotza-deep-forest)]">
-            {durationHours} {durationHours === 1 ? 'hour' : 'hours'}
+            {durationText}
           </span>
         </div>
 
@@ -72,7 +87,7 @@ export function BookingSummary({
 
         <div className="flex items-center justify-between gap-3">
           <span className="text-[var(--spotza-text-secondary)]">
-            Estimated Space Rate ({formatCurrency(space.hourlyRate)}/hr)
+            Estimated Space Rate ({estimate.rateLabel})
           </span>
           <span className="font-semibold tabular-nums">
             {formatCurrency(estimate.subtotal)}
@@ -81,7 +96,7 @@ export function BookingSummary({
 
         {estimate.cappedApplied && (
           <p className="text-xs font-medium text-[var(--spotza-secondary-green)]">
-            Demo daily cap ({formatCurrency(space.dailyCap)}) applied for extended duration.
+            Demo daily cap ({formatCurrency(space.dailyCap)}) applied.
           </p>
         )}
 
@@ -106,8 +121,8 @@ export function BookingSummary({
         </div>
 
         <p className="pt-1 text-xs leading-relaxed text-[var(--spotza-text-secondary)]">
-          Preview calculation only. No payment is processed and no parking spot is
-          reserved.
+          Preview calculation only. No payment is processed and no live parking
+          spot is reserved.
         </p>
       </div>
     </Card>

@@ -35,6 +35,20 @@ export interface VehicleFormPayload {
   isDefault: boolean;
 }
 
+export interface DemoBookingPreviewPayload {
+  parkingId: string;
+  parkingName: string;
+  area: string;
+  address: string;
+  dateLabel: string;
+  timeRangeLabel: string;
+  durationLabel: string;
+  durationHours: number;
+  vehicleLabel: string;
+  hourlyRate: number;
+  estimatedTotal: number;
+}
+
 interface DriverStateContextValue {
   parkingSpaces: readonly DemoParkingSpace[];
   driverLocation: UseDriverLocationResult;
@@ -58,6 +72,7 @@ interface DriverStateContextValue {
   removeVehicle: (vehicleId: string) => void;
   setDefaultVehicle: (vehicleId: string) => void;
   demoBookings: readonly DemoBookingItem[];
+  addDemoPreviewBooking: (payload: DemoBookingPreviewPayload) => DemoBookingItem;
   clearDemoBookings: () => void;
   restoreDemoBookings: () => void;
   notify: (variant: ToastVariant, title: string, message: string) => void;
@@ -331,6 +346,38 @@ export function DriverStateProvider({ children }: { children: ReactNode }) {
     [notify, updateSearchCriteria, vehicles]
   );
 
+  const addDemoPreviewBooking = useCallback(
+    (payload: DemoBookingPreviewPayload): DemoBookingItem => {
+      const entry: DemoBookingItem = {
+        id: `demo-preview-${Date.now()}`,
+        parkingId: payload.parkingId,
+        parkingName: payload.parkingName,
+        area: payload.area,
+        address: payload.address,
+        dateLabel: payload.dateLabel,
+        timeRangeLabel: payload.timeRangeLabel,
+        durationLabel: payload.durationLabel,
+        durationHours: payload.durationHours,
+        vehicleLabel: payload.vehicleLabel,
+        hourlyRate: payload.hourlyRate,
+        estimatedTotal: payload.estimatedTotal,
+        status: 'upcoming',
+        statusLabel: 'Demo Preview',
+        notes:
+          'Frontend booking preview entry only. Live reservation and payment processing are not connected.',
+        isUserPreviewEntry: true,
+      };
+      setDemoBookings((prev) => [entry, ...prev]);
+      notify(
+        'info',
+        'Demo Preview Recorded',
+        'Added a frontend preview entry to My Bookings. No real reservation or payment occurred.'
+      );
+      return entry;
+    },
+    [notify]
+  );
+
   const clearDemoBookings = useCallback(() => {
     setDemoBookings([]);
     notify('info', 'Demo List Cleared', 'Cleared demo bookings to preview empty state.');
@@ -365,12 +412,14 @@ export function DriverStateProvider({ children }: { children: ReactNode }) {
       removeVehicle,
       setDefaultVehicle,
       demoBookings,
+      addDemoPreviewBooking,
       clearDemoBookings,
       restoreDemoBookings,
       notify,
     }),
     [
       activateNearbySearch,
+      addDemoPreviewBooking,
       addVehicle,
       clearDemoBookings,
       defaultVehicle,
