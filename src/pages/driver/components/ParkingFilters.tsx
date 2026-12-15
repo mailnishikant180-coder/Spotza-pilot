@@ -29,6 +29,14 @@ const PRICE_RANGE_OPTIONS: readonly SelectOption[] = [
   { value: '6.5', label: 'Up to $6.50 / hr' },
 ];
 
+const RADIUS_OPTIONS: readonly SelectOption[] = [
+  { value: 'any', label: 'Any distance' },
+  { value: '1', label: 'Within 1 km (demo)' },
+  { value: '2', label: 'Within 2 km (demo)' },
+  { value: '5', label: 'Within 5 km (demo)' },
+  { value: '10', label: 'Within 10 km (demo)' },
+];
+
 const COVERAGE_OPTIONS: readonly SelectOption[] = [
   { value: 'all', label: 'Covered & Uncovered' },
   { value: 'covered', label: 'Covered Parking Only' },
@@ -37,9 +45,9 @@ const COVERAGE_OPTIONS: readonly SelectOption[] = [
 
 const SORT_OPTIONS: readonly SelectOption[] = [
   { value: 'recommended', label: 'Recommended (Demo)' },
+  { value: 'distance-asc', label: 'Nearest Parking First' },
   { value: 'price-asc', label: 'Price: Low to High' },
   { value: 'price-desc', label: 'Price: High to Low' },
-  { value: 'distance-asc', label: 'Distance: Nearest First' },
 ];
 
 export interface ParkingFiltersProps {
@@ -84,6 +92,18 @@ export function ParkingFilters({
       <Divider spacing="none" />
 
       <div className="space-y-4">
+        <Select
+          label="Search Radius"
+          options={RADIUS_OPTIONS}
+          value={filters.radiusKm === null ? 'any' : String(filters.radiusKm)}
+          onChange={(e) =>
+            onChange({
+              radiusKm:
+                e.target.value === 'any' ? null : Number(e.target.value),
+            })
+          }
+        />
+
         <Select
           label="Vehicle Compatibility"
           options={VEHICLE_FILTER_OPTIONS}

@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { SearchX, SlidersHorizontal } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import { Navigation, SearchX, SlidersHorizontal } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import {
   Alert,
@@ -10,6 +10,7 @@ import {
   EmptyState,
   Modal,
 } from '@/src/components';
+import { DriverLocationControl } from '../components/DriverLocationControl';
 import { ParkingCard } from '../components/ParkingCard';
 import { ParkingFilters } from '../components/ParkingFilters';
 import { ParkingSearchBar } from '../components/ParkingSearchBar';
@@ -19,8 +20,11 @@ import { filterAndSortParkingSpaces } from '../utils/parkingFilters';
 
 export function ParkingResults() {
   const navigate = useNavigate();
+  const locationInputRef = useRef<HTMLInputElement | null>(null);
   const {
     parkingSpaces,
+    driverLocation,
+    activateNearbySearch,
     searchCriteria,
     updateSearchCriteria,
     filterCriteria,
@@ -46,6 +50,7 @@ export function ParkingResults() {
     let count = 0;
     if (filterCriteria.vehicleCategory !== 'all') count += 1;
     if (filterCriteria.maxHourlyRate !== null) count += 1;
+    if (filterCriteria.radiusKm !== null) count += 1;
     if (filterCriteria.coverage !== 'all') count += 1;
     if (filterCriteria.evChargingOnly) count += 1;
     if (filterCriteria.securityOnly) count += 1;
@@ -54,9 +59,18 @@ export function ParkingResults() {
   }, [filterCriteria]);
 
   const handleResetAll = () => {
-    updateSearchCriteria({ location: '' });
+    updateSearchCriteria({ location: '', searchMode: 'manual' });
     resetFilterCriteria();
   };
+
+  const activeLocationSummary =
+    searchCriteria.location.trim()
+      ? `Manual area: "${searchCriteria.location.trim()}"`
+      : driverLocation.isLocationConfirmed && driverLocation.confirmedLabel
+        ? `Nearby: ${driverLocation.confirmedLabel}`
+        : searchCriteria.searchMode === 'nearby'
+          ? 'Nearby demo sorting active'
+          : 'All demo locations';
 
   return (
     <Container maxWidth="xl" className="space-y-6 py-6 sm:py-8">
@@ -69,33 +83,57 @@ export function ParkingResults() {
             <Badge variant="info" showIcon={false}>
               Demo Data
             </Badge>
+            {searchCriteria.searchMode === 'nearby' && (
+              <Badge variant="success" showIcon={false}>
+                Nearby Mode
+              </Badge>
+            )}
           </div>
           <p className="mt-1 text-xs text-[var(--spotza-text-secondary)] sm:text-sm">
-            {searchCriteria.location
-              ? `Showing demo matches for "${searchCriteria.location}"`
-              : 'Showing all demo locations'}{' '}
-            · {searchCriteria.date} at {searchCriteria.arrivalTime} ·{' '}
+            {activeLocationSummary} · {searchCriteria.date} at{' '}
+            {searchCriteria.arrivalTime} ·{' '}
             {searchCriteria.vehicleCategory === 'all'
               ? 'All vehicles'
               : VEHICLE_CATEGORY_LABELS[searchCriteria.vehicleCategory]}
+            {filterCriteria.radiusKm !== null
+              ? ` · Within ${filterCriteria.radiusKm} km (demo)`
+              : ''}
           </p>
         </div>
 
-        <Button
-          variant="outline"
-          size="sm"
-          leftIcon={<SlidersHorizontal className="h-4 w-4" />}
-          onClick={() => setIsMobileFiltersOpen(true)}
-          className="lg:hidden"
-        >
-          Filters &amp; Sort{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant={filterCriteria.sortBy === 'distance-asc' ? 'secondary' : 'outline'}
+            size="sm"
+            leftIcon={<Navigation className="h-4 w-4 text-[var(--spotza-emerald)]" />}
+            onClick={() => activateNearbySearch(driverLocation.confirmedLabel)}
+          >
+            Sort Nearest
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            leftIcon={<SlidersHorizontal className="h-4 w-4" />}
+            onClick={() => setIsMobileFiltersOpen(true)}
+            className="lg:hidden"
+          >
+            Filters &amp; Sort{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
+          </Button>
+        </div>
       </div>
 
       <Alert variant="info" title="Demo Listings Only">
-        Filtering and sorting run client-side over sample parking data. Demo listings
-        do not represent live real-world availability.
+        {driverLocation.capturedLocation
+          ? 'Real device GPS coordinates were captured locally, while parking spaces and distances below remain clearly labeled demo data until backend geospatial search is connected.'
+          : 'Filtering and sorting run client-side over sample parking data. Demo listings do not represent live real-world availability.'}
       </Alert>
+
+      <DriverLocationControl
+        driverLocation={driverLocation}
+        onConfirmForNearby={(label) => activateNearbySearch(label)}
+        onManualOverrideFocus={() => locationInputRef.current?.focus()}
+        compact
+      />
 
       <Card padding="md">
         <ParkingSearchBar
@@ -105,6 +143,7 @@ export function ParkingResults() {
             /* Results filter reactively on searchCriteria changes */
           }}
           submitLabel="Update"
+          locationInputRef={locationInputRef}
           compact
         />
       </Card>

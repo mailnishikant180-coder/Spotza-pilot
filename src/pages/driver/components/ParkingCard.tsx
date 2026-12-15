@@ -85,8 +85,8 @@ export function ParkingCard({
               </h3>
               <p className="mt-0.5 flex items-center gap-1.5 text-xs font-medium text-[var(--spotza-text-secondary)]">
                 <MapPin className="h-3.5 w-3.5 shrink-0 text-[var(--spotza-emerald)]" aria-hidden="true" />
-                <span className="truncate">
-                  {space.area} · {space.distanceKm.toFixed(1)} km (demo)
+                <span className="truncate tabular-nums">
+                  {space.area} · {space.distanceKm.toFixed(1)} km away (demo distance)
                 </span>
               </p>
             </div>

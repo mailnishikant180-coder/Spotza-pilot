@@ -39,6 +39,13 @@ export function filterAndSortParkingSpaces(
     }
 
     if (
+      filters.radiusKm !== null &&
+      space.distanceKm > filters.radiusKm
+    ) {
+      return false;
+    }
+
+    if (
       filters.coverage !== 'all' &&
       space.coverage !== filters.coverage
     ) {

@@ -8,6 +8,10 @@ import {
 } from 'react';
 import { ToastContainer, type ToastData, type ToastVariant } from '@/src/components';
 import {
+  useDriverLocation,
+  type UseDriverLocationResult,
+} from '@/src/hooks/useDriverLocation';
+import {
   DEMO_PARKING_SPACES,
   INITIAL_DEMO_BOOKINGS,
   INITIAL_DEMO_VEHICLES,
@@ -33,6 +37,8 @@ export interface VehicleFormPayload {
 
 interface DriverStateContextValue {
   parkingSpaces: readonly DemoParkingSpace[];
+  driverLocation: UseDriverLocationResult;
+  activateNearbySearch: (manualAreaOverride?: string) => void;
   searchCriteria: DriverSearchCriteria;
   updateSearchCriteria: (patch: Partial<DriverSearchCriteria>) => void;
   filterCriteria: ParkingFilterCriteria;
@@ -60,6 +66,7 @@ interface DriverStateContextValue {
 const DEFAULT_FILTERS: ParkingFilterCriteria = {
   vehicleCategory: 'all',
   maxHourlyRate: null,
+  radiusKm: null,
   coverage: 'all',
   evChargingOnly: false,
   securityOnly: false,
@@ -78,6 +85,7 @@ function getTodayIsoDate(): string {
 const DriverStateContext = createContext<DriverStateContextValue | null>(null);
 
 export function DriverStateProvider({ children }: { children: ReactNode }) {
+  const driverLocation = useDriverLocation();
   const [vehicles, setVehicles] = useState<DemoVehicle[]>(() => [
     ...INITIAL_DEMO_VEHICLES,
   ]);
@@ -99,6 +107,7 @@ export function DriverStateProvider({ children }: { children: ReactNode }) {
       arrivalTime: '09:00',
       vehicleCategory:
         INITIAL_DEMO_VEHICLES.find((v) => v.isDefault)?.category ?? 'car',
+      searchMode: 'manual',
     })
   );
 
@@ -128,6 +137,32 @@ export function DriverStateProvider({ children }: { children: ReactNode }) {
       }
     },
     []
+  );
+
+  const activateNearbySearch = useCallback(
+    (manualAreaOverride?: string) => {
+      const cleanArea =
+        manualAreaOverride && !manualAreaOverride.startsWith('GPS (')
+          ? manualAreaOverride.trim()
+          : '';
+
+      setSearchCriteria((prev) => ({
+        ...prev,
+        searchMode: 'nearby',
+        location: cleanArea,
+      }));
+      setFilterCriteria((prev) => ({
+        ...prev,
+        sortBy: 'distance-asc',
+        radiusKm: prev.radiusKm ?? 5,
+      }));
+      notify(
+        'success',
+        'Nearby Search Ready',
+        'Sorted demo parking listings by nearest distance with radius filter.'
+      );
+    },
+    [notify]
   );
 
   const updateFilterCriteria = useCallback(
@@ -309,6 +344,8 @@ export function DriverStateProvider({ children }: { children: ReactNode }) {
   const value = useMemo<DriverStateContextValue>(
     () => ({
       parkingSpaces: DEMO_PARKING_SPACES,
+      driverLocation,
+      activateNearbySearch,
       searchCriteria,
       updateSearchCriteria,
       filterCriteria,
@@ -333,10 +370,12 @@ export function DriverStateProvider({ children }: { children: ReactNode }) {
       notify,
     }),
     [
+      activateNearbySearch,
       addVehicle,
       clearDemoBookings,
       defaultVehicle,
       demoBookings,
+      driverLocation,
       filterCriteria,
       isParkingSaved,
       notify,

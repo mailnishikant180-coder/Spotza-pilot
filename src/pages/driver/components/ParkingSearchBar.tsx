@@ -1,4 +1,4 @@
-import type { FormEvent } from 'react';
+import type { FormEvent, RefObject } from 'react';
 import { MapPin, Search } from 'lucide-react';
 import { Button, Input, Select, type SelectOption } from '@/src/components';
 import { VEHICLE_CATEGORY_LABELS } from '../data/demoDriverData';
@@ -33,6 +33,7 @@ export interface ParkingSearchBarProps {
   onSubmit: () => void;
   submitLabel?: string;
   compact?: boolean;
+  locationInputRef?: RefObject<HTMLInputElement | null>;
 }
 
 export function ParkingSearchBar({
@@ -41,6 +42,7 @@ export function ParkingSearchBar({
   onSubmit,
   submitLabel = 'Search Demo Spots',
   compact = false,
+  locationInputRef,
 }: ParkingSearchBarProps) {
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -58,10 +60,20 @@ export function ParkingSearchBar({
       >
         <div className={compact ? 'lg:col-span-4' : 'sm:col-span-2'}>
           <Input
-            label="Location or Area"
+            ref={locationInputRef}
+            label={
+              criteria.searchMode === 'nearby'
+                ? 'Manual Location Override'
+                : 'Location or Area (Manual Entry)'
+            }
             placeholder="Search Midtown, Central Station, Harbor..."
             value={criteria.location}
-            onChange={(e) => onChange({ location: e.target.value })}
+            onChange={(e) =>
+              onChange({
+                location: e.target.value,
+                searchMode: e.target.value.trim() ? 'manual' : criteria.searchMode,
+              })
+            }
             leftIcon={<MapPin className="h-4 w-4" />}
           />
         </div>

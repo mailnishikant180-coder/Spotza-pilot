@@ -8,6 +8,7 @@ export interface PublicEnvConfig {
   appEnv: string;
   isDevelopment: boolean;
   isProduction: boolean;
+  geocodingEndpoint: string | null;
 }
 
 export const env: PublicEnvConfig = {
@@ -15,4 +16,5 @@ export const env: PublicEnvConfig = {
   appEnv: import.meta.env.VITE_APP_ENV || import.meta.env.MODE || 'development',
   isDevelopment: import.meta.env.DEV,
   isProduction: import.meta.env.PROD,
+  geocodingEndpoint: import.meta.env.VITE_GEOCODING_ENDPOINT || null,
 };

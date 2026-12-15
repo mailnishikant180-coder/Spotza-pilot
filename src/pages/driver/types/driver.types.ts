@@ -56,16 +56,20 @@ export interface PopularDemoLocation {
   demoCountLabel: string;
 }
 
+export type DriverSearchMode = 'manual' | 'nearby';
+
 export interface DriverSearchCriteria {
   location: string;
   date: string;
   arrivalTime: string;
   vehicleCategory: VehicleCategory | 'all';
+  searchMode: DriverSearchMode;
 }
 
 export interface ParkingFilterCriteria {
   vehicleCategory: VehicleCategory | 'all';
   maxHourlyRate: number | null;
+  radiusKm: number | null;
   coverage: ParkingCoverageType | 'all';
   evChargingOnly: boolean;
   securityOnly: boolean;

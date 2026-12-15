@@ -1,4 +1,5 @@
-import { ArrowRight, Bookmark, Compass, MapPin } from 'lucide-react';
+import { useRef } from 'react';
+import { ArrowRight, Bookmark, Compass, MapPin, Navigation } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import {
   Alert,
@@ -10,6 +11,7 @@ import {
 } from '@/src/components';
 import { DRIVER_ROUTES } from '@/src/constants/routes';
 import { cn } from '@/src/utils/cn';
+import { DriverLocationControl } from '../components/DriverLocationControl';
 import { ParkingCard } from '../components/ParkingCard';
 import { ParkingSearchBar } from '../components/ParkingSearchBar';
 import { VehicleSelector } from '../components/VehicleSelector';
@@ -18,8 +20,11 @@ import { POPULAR_DEMO_LOCATIONS } from '../data/demoDriverData';
 
 export function DriverHome() {
   const navigate = useNavigate();
+  const locationInputRef = useRef<HTMLInputElement | null>(null);
   const {
     parkingSpaces,
+    driverLocation,
+    activateNearbySearch,
     searchCriteria,
     updateSearchCriteria,
     savedParkingIds,
@@ -40,7 +45,17 @@ export function DriverHome() {
   };
 
   const handleQuickLocationSelect = (locationName: string) => {
-    updateSearchCriteria({ location: locationName });
+    updateSearchCriteria({ location: locationName, searchMode: 'manual' });
+    navigate(DRIVER_ROUTES.SEARCH);
+  };
+
+  const handleNearbyConfirm = (confirmedLabel: string) => {
+    activateNearbySearch(confirmedLabel);
+    navigate(DRIVER_ROUTES.SEARCH);
+  };
+
+  const handleNearbyQuickOption = () => {
+    activateNearbySearch(driverLocation.confirmedLabel);
     navigate(DRIVER_ROUTES.SEARCH);
   };
 
@@ -65,21 +80,37 @@ export function DriverHome() {
             </p>
           </div>
 
-          <Button
-            variant="outline"
-            size="sm"
-            leftIcon={<Bookmark className="h-4 w-4 text-[var(--spotza-emerald)]" />}
-            rightIcon={<ArrowRight className="h-4 w-4" />}
-            onClick={() => navigate(DRIVER_ROUTES.SAVED)}
-          >
-            Saved Parking ({savedParkingIds.length})
-          </Button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Button
+              variant="secondary"
+              size="sm"
+              leftIcon={<Navigation className="h-4 w-4 text-[var(--spotza-emerald)]" />}
+              onClick={handleNearbyQuickOption}
+            >
+              Nearby Parking (Demo)
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              leftIcon={<Bookmark className="h-4 w-4 text-[var(--spotza-emerald)]" />}
+              rightIcon={<ArrowRight className="h-4 w-4" />}
+              onClick={() => navigate(DRIVER_ROUTES.SAVED)}
+            >
+              Saved Parking ({savedParkingIds.length})
+            </Button>
+          </div>
         </div>
 
         <Alert variant="info" title="Demo Environment Notice">
           All parking spaces, distances, and rates below are simulated demo data for
           interface verification. Live availability is not connected.
         </Alert>
+
+        <DriverLocationControl
+          driverLocation={driverLocation}
+          onConfirmForNearby={handleNearbyConfirm}
+          onManualOverrideFocus={() => locationInputRef.current?.focus()}
+        />
 
         <Card
           padding="lg"
@@ -90,7 +121,7 @@ export function DriverHome() {
                   Find Demo Parking
                 </h2>
                 <p className="text-xs text-[var(--spotza-text-secondary)]">
-                  Choose a quick location or search by area, schedule, and vehicle.
+                  Choose a quick location or search manually by area, schedule, and vehicle.
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -102,7 +133,12 @@ export function DriverHome() {
                     <button
                       key={loc.id}
                       type="button"
-                      onClick={() => updateSearchCriteria({ location: loc.name })}
+                      onClick={() =>
+                        updateSearchCriteria({
+                          location: loc.name,
+                          searchMode: 'manual',
+                        })
+                      }
                       className={cn(
                         'min-h-[36px] rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors',
                         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--spotza-emerald)]',
@@ -124,6 +160,7 @@ export function DriverHome() {
               criteria={searchCriteria}
               onChange={updateSearchCriteria}
               onSubmit={handleSearchSubmit}
+              locationInputRef={locationInputRef}
             />
 
             <VehicleSelector
