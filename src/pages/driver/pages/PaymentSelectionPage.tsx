@@ -19,6 +19,7 @@ import {
   Divider,
 } from '@/src/components';
 import { DRIVER_ROUTES } from '@/src/constants/routes';
+import { bookingService } from '@/src/services';
 import { useDriverState } from '@/src/pages/driver/context/DriverStateContext';
 import { formatCurrency } from '@/src/pages/driver/utils/parkingFilters';
 import { cn } from '@/src/utils/cn';
@@ -94,7 +95,7 @@ const PAYMENT_OPTIONS: readonly PaymentMethodOption[] = [
 export function PaymentSelectionPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { isLiveBackend } = useAuth();
+  const { authUser, isLiveBackend } = useAuth();
   const { parkingSpaces, searchCriteria, addDemoPreviewBooking } = useDriverState();
 
   const [selectedMethod, setSelectedMethod] = useState<PaymentMethodId>('upi');
@@ -124,7 +125,7 @@ export function PaymentSelectionPage() {
   const taxAmount = Number(((hourlyRate + serviceFee) * 0.18).toFixed(2));
   const totalPayable = Number((hourlyRate + serviceFee + taxAmount).toFixed(2));
 
-  const handleConfirmPayment = () => {
+  const handleConfirmPayment = async () => {
     if (selectedMethod === 'upi' && !upiIdInput.trim()) {
       setPaymentError('Please enter a valid UPI ID (e.g., username@okaxis) to proceed with UPI.');
       return;
@@ -132,8 +133,37 @@ export function PaymentSelectionPage() {
     setPaymentError(null);
     setIsProcessingPayment(true);
 
-    // Simulate secure backend payment verification / reservation hold conversion
-    window.setTimeout(() => {
+    try {
+      if (isLiveBackend && authUser) {
+        const bookingRef = `SPT-${Math.floor(100000 + Math.random() * 900000)}`;
+        const now = new Date();
+        const startIso = now.toISOString();
+        const endIso = new Date(now.getTime() + 2 * 3600 * 1000).toISOString();
+
+        const res = await bookingService.createAtomicBooking({
+          driverUserId: authUser.id,
+          listingId: space.id,
+          parkingSpaceId: null,
+          vehicleId: null,
+          startDatetime: startIso,
+          endDatetime: endIso,
+          vehicleCategory: 'car',
+          durationMode: 'hourly',
+          baseAmount: hourlyRate,
+          serviceFeeAmount: serviceFee,
+          taxAmount: taxAmount,
+          totalAmount: totalPayable,
+          bookingReference: bookingRef,
+        });
+
+        if (!res.ok) {
+          setPaymentError(res.error.message);
+          setIsProcessingPayment(false);
+          return;
+        }
+      }
+
+      // Add demo preview booking for local UI state sync
       addDemoPreviewBooking({
         parkingId: space.id,
         parkingName: space.name,
@@ -150,7 +180,10 @@ export function PaymentSelectionPage() {
 
       setIsProcessingPayment(false);
       navigate(DRIVER_ROUTES.BOOKINGS);
-    }, 900);
+    } catch (err: any) {
+      setPaymentError(err?.message || 'Payment processing failed.');
+      setIsProcessingPayment(false);
+    }
   };
 
   return (
