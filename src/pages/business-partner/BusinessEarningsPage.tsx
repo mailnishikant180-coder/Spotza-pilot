@@ -168,7 +168,7 @@ export function BusinessEarningsPage() {
             {formatCurrency(totalGmv, 'INR')}
           </p>
           <p className="mt-0.5 text-[11px] text-[var(--spotza-secondary-green)]">
-            Provisional fee sample:{' '}
+            Provisional transaction fee sample:{' '}
             {formatCurrency(commissionDeducted, 'INR')}
           </p>
         </Card>

@@ -124,6 +124,14 @@ function mapVehicleCategoryToDb(category: VehicleCategory): string {
   }
 }
 
+function mapDurationModeToDb(
+  mode: BookingDurationMode
+): 'hourly' | 'daily' | 'monthly' {
+  if (mode === 'weekly') return 'daily';
+  if (mode === 'custom') return 'hourly';
+  return mode;
+}
+
 export function PaymentSelectionPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -215,9 +223,13 @@ export function PaymentSelectionPage() {
   const durationSummaryLabel =
     durationMode === 'monthly'
       ? '1 Month (Demo Pass)'
-      : durationMode === 'daily'
-        ? '24 hours (Daily Cap)'
-        : `${durationHours} ${durationHours === 1 ? 'hour' : 'hours'} (Hourly)`;
+      : durationMode === 'weekly'
+        ? '1 Week (Weekly Pass Preview)'
+        : durationMode === 'daily'
+          ? '24 hours (Daily Cap)'
+          : durationMode === 'custom'
+            ? `Custom (${durationHours} ${durationHours === 1 ? 'hour' : 'hours'})`
+            : `${durationHours} ${durationHours === 1 ? 'hour' : 'hours'} (Hourly)`;
 
   const handleConfirmPayment = async () => {
     if (selectedMethod === 'upi' && !upiIdInput.trim()) {
@@ -251,7 +263,7 @@ export function PaymentSelectionPage() {
           startDatetime: startIso,
           endDatetime: endIso,
           vehicleCategory: mapVehicleCategoryToDb(vehicleCategory),
-          durationMode,
+          durationMode: mapDurationModeToDb(durationMode),
           baseAmount,
           serviceFeeAmount: serviceFee,
           taxAmount,

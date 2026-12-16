@@ -194,7 +194,7 @@ export function BusinessPartnersPage() {
                 rightIcon={<ArrowRight className="h-4 w-4" />}
                 onClick={handleOpenPartnerWorkspace}
               >
-                Open BusinessDashboard Preview
+                Open Business Dashboard Preview
               </Button>
             </div>
           </div>

@@ -187,6 +187,20 @@ export function calculateEstimatedBookingPrice(
     };
   }
 
+  if (durationMode === 'weekly') {
+    const weeks = Math.max(1, Math.round(durationHours / 168));
+    const subtotal = dailyCap * 7 * weeks;
+    const serviceEstimate = Number((subtotal * 0.06).toFixed(2));
+    const total = Number((subtotal + serviceEstimate).toFixed(2));
+    return {
+      subtotal: Number(subtotal.toFixed(2)),
+      serviceEstimate,
+      total,
+      cappedApplied: true,
+      rateLabel: `${weeks} ${weeks === 1 ? 'week' : 'weeks'} (${formatCurrency(dailyCap * 7)}/wk)`,
+    };
+  }
+
   if (durationMode === 'daily') {
     const days = Math.max(1, Math.round(durationHours / 24));
     const subtotal = dailyCap * days;
@@ -201,8 +215,9 @@ export function calculateEstimatedBookingPrice(
     };
   }
 
-  const rawSubtotal = hourlyRate * durationHours;
-  const cappedApplied = durationHours >= 6 && rawSubtotal > dailyCap;
+  const safeHours = Math.max(1, durationHours);
+  const rawSubtotal = hourlyRate * safeHours;
+  const cappedApplied = safeHours >= 6 && rawSubtotal > dailyCap && durationMode === 'hourly';
   const subtotal = cappedApplied ? dailyCap : rawSubtotal;
   const serviceEstimate = Number((subtotal * 0.08).toFixed(2));
   const total = Number((subtotal + serviceEstimate).toFixed(2));
@@ -212,7 +227,10 @@ export function calculateEstimatedBookingPrice(
     serviceEstimate,
     total,
     cappedApplied,
-    rateLabel: `${durationHours} ${durationHours === 1 ? 'hour' : 'hours'} (${formatCurrency(hourlyRate)}/hr)`,
+    rateLabel:
+      durationMode === 'custom'
+        ? `Custom (${safeHours} ${safeHours === 1 ? 'hour' : 'hours'} @ ${formatCurrency(hourlyRate)}/hr)`
+        : `${safeHours} ${safeHours === 1 ? 'hour' : 'hours'} (${formatCurrency(hourlyRate)}/hr)`,
   };
 }
 

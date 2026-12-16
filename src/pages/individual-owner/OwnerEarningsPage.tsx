@@ -231,7 +231,7 @@ export function OwnerEarningsPage() {
               {formatCurrency(netOwnerEarnings, 'INR')}
             </p>
             <p className="mt-0.5 text-[11px] text-[var(--spotza-text-secondary)]">
-              Provisional 8% platform fee sample
+              Provisional configurable fee sample (8% illustrative)
             </p>
           </Card>
 

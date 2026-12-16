@@ -23,7 +23,12 @@ export type ParkingSortOption =
 
 export type DemoAvailabilityStatus = 'available' | 'limited' | 'full';
 
-export type BookingDurationMode = 'hourly' | 'daily' | 'monthly';
+export type BookingDurationMode =
+  | 'hourly'
+  | 'daily'
+  | 'weekly'
+  | 'monthly'
+  | 'custom';
 
 export interface DemoVehicle {
   id: string;

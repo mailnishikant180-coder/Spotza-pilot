@@ -127,7 +127,7 @@ export function ListYourSpacePage() {
             <Card padding="md">
               <CalendarCheck2 className="mb-3 h-5 w-5 text-[var(--spotza-emerald)]" />
               <h3 className="text-base font-bold text-[var(--spotza-deep-forest)]">
-                OwnerDashboard
+                Owner Dashboard
               </h3>
               <p className="mt-1.5 text-sm text-[var(--spotza-text-secondary)]">
                 Review active listings, upcoming bookings, and account-scoped
@@ -171,7 +171,7 @@ export function ListYourSpacePage() {
               Ready to explore the owner workspace?
             </h2>
             <p className="mt-1 text-sm text-[var(--spotza-text-secondary)]">
-              Enter OwnerDashboard directly with your SPOTZA preview account.
+              Enter Owner Dashboard directly with your SPOTZA preview account.
             </p>
           </div>
           <Button

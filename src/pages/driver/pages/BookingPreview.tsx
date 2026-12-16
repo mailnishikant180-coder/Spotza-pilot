@@ -36,6 +36,8 @@ const BASE_DURATION_OPTIONS: readonly SelectOption[] = [
   { value: 'hourly:6', label: '6 hours' },
   { value: 'hourly:8', label: '8 hours' },
   { value: 'daily:24', label: '24 hours (Daily cap preview)' },
+  { value: 'weekly:168', label: '1 Week (Weekly pass preview)' },
+  { value: 'custom:10', label: 'Custom duration (hours)' },
 ];
 
 export function BookingPreview() {
@@ -87,17 +89,21 @@ export function BookingPreview() {
   const durationOptions: readonly SelectOption[] =
     typeof space.monthlyRate === 'number'
       ? [
-          ...BASE_DURATION_OPTIONS,
+          ...BASE_DURATION_OPTIONS.slice(0, -1),
           { value: 'monthly:720', label: '1 Month (Monthly demo pass)' },
+          BASE_DURATION_OPTIONS[BASE_DURATION_OPTIONS.length - 1],
         ]
       : BASE_DURATION_OPTIONS;
 
-  const durationValue = `${durationMode}:${durationHours}`;
+  const durationValue =
+    durationMode === 'custom'
+      ? 'custom:10'
+      : `${durationMode}:${durationHours}`;
 
   const handleDurationChange = (raw: string) => {
     const [mode, hoursStr] = raw.split(':') as [BookingDurationMode, string];
     setDurationMode(mode);
-    setDurationHours(Number(hoursStr));
+    setDurationHours(Number(hoursStr) || 1);
   };
 
   const handleContinuePreview = () => {
@@ -210,6 +216,26 @@ export function BookingPreview() {
                   onChange={(e) => handleDurationChange(e.target.value)}
                 />
               </div>
+
+              {durationMode === 'custom' && (
+                <div className="max-w-xs">
+                  <Input
+                    label="Custom Duration (Hours)"
+                    type="number"
+                    min={1}
+                    max={720}
+                    value={String(durationHours)}
+                    onChange={(e) => {
+                      const nextHours = Math.max(
+                        1,
+                        Math.min(720, Number(e.target.value) || 1)
+                      );
+                      setDurationHours(nextHours);
+                    }}
+                    helperText="Supports custom duration between 1 and 720 hours."
+                  />
+                </div>
+              )}
             </div>
           </Card>
         </div>

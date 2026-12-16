@@ -37,9 +37,13 @@ export function BookingSummary({
   const durationText =
     durationMode === 'monthly'
       ? '1 Month (Demo Pass)'
-      : durationMode === 'daily'
-        ? '24 hours (Daily Cap)'
-        : `${durationHours} ${durationHours === 1 ? 'hour' : 'hours'}`;
+      : durationMode === 'weekly'
+        ? '1 Week (Weekly Pass Preview)'
+        : durationMode === 'daily'
+          ? '24 hours (Daily Cap)'
+          : durationMode === 'custom'
+            ? `Custom (${durationHours} ${durationHours === 1 ? 'hour' : 'hours'})`
+            : `${durationHours} ${durationHours === 1 ? 'hour' : 'hours'}`;
 
   return (
     <Card
