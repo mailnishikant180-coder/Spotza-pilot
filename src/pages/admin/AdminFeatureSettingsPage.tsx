@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   ArrowLeft,
   Globe,
@@ -56,6 +56,10 @@ export function AdminFeatureSettingsPage() {
   const [selectedProvider, setSelectedProvider] = useState<MapProviderId>(
     mapProviderSetting.active_provider
   );
+
+  useEffect(() => {
+    setSelectedProvider(mapProviderSetting.active_provider);
+  }, [mapProviderSetting.active_provider]);
   const [isSaving, setIsSaving] = useState(false);
   const [isSavingMapConfig, setIsSavingMapConfig] = useState(false);
   const [togglingKey, setTogglingKey] = useState<string | null>(null);

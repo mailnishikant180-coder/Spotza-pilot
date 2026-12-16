@@ -95,7 +95,7 @@ export function BusinessLayout() {
             })}
           </nav>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <IconButton
               ariaLabel="Notifications Inbox"
               variant="ghost"
@@ -111,7 +111,8 @@ export function BusinessLayout() {
               }
               onClick={() => setIsRoleModalOpen(true)}
             >
-              Switch Role
+              <span className="hidden min-[400px]:inline">Switch Role</span>
+              <span className="min-[400px]:hidden">Role</span>
             </Button>
             <button
               type="button"

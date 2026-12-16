@@ -104,7 +104,7 @@ export function AdminLayout() {
             })}
           </nav>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <span className="hidden xl:inline-flex items-center gap-1.5 text-xs font-medium text-[var(--spotza-text-secondary)]">
               <ShieldCheck className="h-3.5 w-3.5 text-[var(--spotza-emerald)]" />
               {authUser?.email ?? 'admin@spotza.pilot'}
@@ -124,7 +124,8 @@ export function AdminLayout() {
               }
               onClick={() => setIsRoleModalOpen(true)}
             >
-              Switch Role
+              <span className="hidden min-[400px]:inline">Switch Role</span>
+              <span className="min-[400px]:hidden">Role</span>
             </Button>
             <Button
               variant="ghost"

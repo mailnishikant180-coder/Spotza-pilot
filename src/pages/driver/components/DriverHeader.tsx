@@ -114,7 +114,7 @@ export function DriverHeader() {
             })}
           </nav>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             {isAuthenticated && (
               <IconButton
                 ariaLabel="Notifications Inbox"
@@ -132,7 +132,8 @@ export function DriverHeader() {
               }
               onClick={() => setIsRoleModalOpen(true)}
             >
-              Switch Role
+              <span className="hidden min-[400px]:inline">Switch Role</span>
+              <span className="min-[400px]:hidden">Role</span>
             </Button>
             <Button
               variant="outline"

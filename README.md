@@ -187,6 +187,17 @@ Migration `0003_storage_buckets_and_policies.sql` provisions three private-by-de
 
 ---
 
+## 12. Priority 4 Frontend Stabilization & Backend Readiness
+
+- **Route-Level Code Splitting & Bundle Optimization**: `src/router/AppRouter.tsx` lazy-loads all 34 page modules via `React.lazy` + `<Suspense>`, paired with manual vendor chunk splitting (`react-vendor`, `supabase-vendor`, `icons-vendor`) in `vite.config.ts` and `loading="lazy"` / `decoding="async"` image hints.
+- **Responsive Mobile & Header Stabilization**: Adaptive compact action labels across `DriverHeader`, `OwnerLayout`, `BusinessLayout`, and `AdminLayout`, mobile-safe modal grids, and verified `overflow-x-auto` tabular payouts.
+- **Security & Open-Redirect Hygiene**: `sanitizeInternalRedirectPath` (`src/utils/navigation.ts`) validates internal post-login redirects (`location.state.from`) against protocol-relative and external URLs. Demo preview state stays strictly ephemeral in browser memory/sessionStorage, while `VITE_SUPABASE_ANON_KEY` blocks accidental `service_role` or `sb_secret_*` keys.
+- **Integrated EV Charging Parking Readiness**:
+  - *Existing*: Driver UI (`ParkingFilters`, `ParkingCard`, `ParkingDetails`, `DriverProfile`), `demoDriverData.ts`, and `parking_facilities` (`facility_type_enum` `'ev_charging'`) already model EV-ready parking as a first-class parking attribute.
+  - *Priority 5 Backend/UI Needed*: Owner & Business Partner dashboards need a UI section for selecting `parking_facilities` (including `ev_charging`) alongside structured EV charger metadata (`connector_types`, `ac_dc`, `max_kw_output`, `charger_status`, and optional `ev_charging_rate_type` / surcharge).
+
+---
+
 ## Available Scripts
 
 - `npm run dev` — Start the development server on port 3000

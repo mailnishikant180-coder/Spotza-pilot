@@ -369,6 +369,7 @@ export function ParkingDetails() {
                 <img
                   src={space.imageUrl}
                   alt={`${space.name} demo photo`}
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   onError={() => setImageError(true)}
                   className="h-full w-full object-cover"
@@ -638,7 +639,7 @@ export function ParkingDetails() {
                 <p className="mb-2 text-xs font-bold text-[var(--spotza-text-secondary)]">
                   Select Duration
                 </p>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 gap-2 min-[360px]:grid-cols-3">
                   {durationPresets.map((preset) => {
                     const selected = preset.id === activePreset.id;
                     return (

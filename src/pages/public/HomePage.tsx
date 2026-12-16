@@ -205,6 +205,7 @@ export function HomePage() {
                   <img
                     src="/src/assets/images/hero_spotza_parking_1797364628487.jpg"
                     alt="Modern SPOTZA smart urban parking plaza with covered timber canopy and EV bays"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     onError={() => setHeroImageError(true)}
                     className="h-full w-full object-cover"

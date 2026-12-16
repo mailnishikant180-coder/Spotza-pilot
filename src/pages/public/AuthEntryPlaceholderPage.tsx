@@ -46,6 +46,7 @@ import {
 } from '@/src/services';
 import type { AuthEntryStatus } from '@/src/types/account';
 import { cn } from '@/src/utils/cn';
+import { sanitizeInternalRedirectPath } from '@/src/utils/navigation';
 
 type AuthScreenTab = 'sign-in' | 'sign-up' | 'recovery';
 type LoginMethod = 'email-password' | 'email-otp' | 'phone-otp';
@@ -115,9 +116,10 @@ export function AuthEntryPlaceholderPage() {
     return () => window.clearInterval(timer);
   }, [cooldownSeconds]);
 
-  const redirectTarget =
-    (location.state as { from?: string } | null)?.from ??
-    AUTH_ROUTES.ROLE_SELECTION;
+  const redirectTarget = sanitizeInternalRedirectPath(
+    (location.state as { from?: string } | null)?.from,
+    AUTH_ROUTES.ROLE_SELECTION
+  );
 
   // Returning customers with a valid Supabase session skip login automatically
   // (unless actively completing a password recovery reset).
@@ -447,7 +449,7 @@ export function AuthEntryPlaceholderPage() {
             {/* SIGN IN FLOW */}
             {activeTab === 'sign-in' && (
               <div className="space-y-4">
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 gap-2 min-[360px]:grid-cols-3">
                   {(
                     [
                       { id: 'email-password', label: 'Password', icon: Lock },
@@ -964,7 +966,7 @@ export function AuthEntryPlaceholderPage() {
                   >
                     Preview Role Selection (Demo Mode)
                   </Button>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-1 gap-2 min-[360px]:grid-cols-3">
                     <Button
                       variant={
                         authStatus === 'new-customer' ? 'secondary' : 'ghost'

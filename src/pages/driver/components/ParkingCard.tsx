@@ -55,6 +55,8 @@ export function ParkingCard({
             <img
               src={space.imageUrl}
               alt={`${space.name} demo parking location`}
+              loading="lazy"
+              decoding="async"
               referrerPolicy="no-referrer"
               onError={() => setImageError(true)}
               className="h-full w-full object-cover"

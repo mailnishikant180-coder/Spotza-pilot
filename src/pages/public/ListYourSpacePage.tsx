@@ -72,6 +72,7 @@ export function ListYourSpacePage() {
                 <img
                   src="/src/assets/images/parking_private_driveway_1797360387654.jpg"
                   alt="Clean residential paved parking space prepared for individual owner listing"
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   onError={() => setImageError(true)}
                   className="h-full w-full object-cover"

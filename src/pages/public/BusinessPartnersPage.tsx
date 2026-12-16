@@ -205,6 +205,7 @@ export function BusinessPartnersPage() {
                 <img
                   src="/src/assets/images/parking_commercial_hub_1797360387193.jpg"
                   alt="Multi-level commercial parking hub integrated with SPOTZA partner management"
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   onError={() => setImageError(true)}
                   className="h-full w-full object-cover"
