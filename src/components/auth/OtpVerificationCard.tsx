@@ -26,11 +26,11 @@ export function OtpVerificationCard({
   onChangeDestination,
   className,
 }: OtpVerificationCardProps) {
-  const [digits, setDigits] = useState<string[]>(['', '', '', '', '', '']);
+  const [digits, setDigits] = useState<string[]>(['', '', '', '']);
   const inputRefs = useRef<(HTMLInputElement | null)[]>([]);
 
   useEffect(() => {
-    // Auto-focus first input on mount
+    // Auto-focus first input box on mount
     inputRefs.current[0]?.focus();
   }, []);
 
@@ -42,10 +42,9 @@ export function OtpVerificationCard({
         : 'SMS';
 
   const otpValue = digits.join('');
-  const isComplete = otpValue.length === 6 && /^\d{6}$/.test(otpValue);
+  const isComplete = otpValue.length === 4 && /^\d{4}$/.test(otpValue);
 
   const handleDigitChange = (index: number, val: string) => {
-    // Only allow numeric characters
     const numeric = val.replace(/\D/g, '');
     if (!numeric) {
       const next = [...digits];
@@ -59,8 +58,8 @@ export function OtpVerificationCard({
     next[index] = char;
     setDigits(next);
 
-    // Auto focus next input
-    if (index < 5 && char) {
+    // Auto-advance to next box
+    if (index < 3 && char) {
       inputRefs.current[index + 1]?.focus();
     }
   };
@@ -72,23 +71,23 @@ export function OtpVerificationCard({
       }
     } else if (e.key === 'ArrowLeft' && index > 0) {
       inputRefs.current[index - 1]?.focus();
-    } else if (e.key === 'ArrowRight' && index < 5) {
+    } else if (e.key === 'ArrowRight' && index < 3) {
       inputRefs.current[index + 1]?.focus();
     }
   };
 
   const handlePaste = (e: ClipboardEvent<HTMLInputElement>) => {
     e.preventDefault();
-    const pasted = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6);
+    const pasted = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 4);
     if (!pasted) return;
 
     const next = [...digits];
-    for (let i = 0; i < 6; i += 1) {
+    for (let i = 0; i < 4; i += 1) {
       next[i] = pasted[i] || '';
     }
     setDigits(next);
 
-    const focusIndex = Math.min(5, pasted.length);
+    const focusIndex = Math.min(3, pasted.length);
     inputRefs.current[focusIndex]?.focus();
   };
 
@@ -107,15 +106,15 @@ export function OtpVerificationCard({
             {channelLabel} Verification
           </Badge>
           <span className="text-xs text-[var(--spotza-text-secondary)]">
-            6-digit security code
+            4-digit security code
           </span>
         </div>
         <h2 className="text-lg font-bold text-[var(--spotza-deep-forest)] sm:text-xl">
-          Enter Verification Code
+          Enter 4-Digit Verification Code
         </h2>
         <p className="text-xs text-[var(--spotza-text-secondary)] sm:text-sm">
-          We sent a 6-digit login OTP to{' '}
-          <strong className="text-[var(--spotza-deep-forest)]">{destination}</strong>
+          We sent a 4-digit login OTP to{' '}
+          <strong className="text-[var(--spotza-deep-forest)] break-all">{destination}</strong>
         </p>
       </div>
 
@@ -126,8 +125,8 @@ export function OtpVerificationCard({
       )}
 
       <form onSubmit={handleSubmit} className="space-y-5">
-        {/* Accessible 6-Digit Segmented OTP Input */}
-        <div className="flex items-center justify-center gap-2 sm:gap-3">
+        {/* Accessible 4-Digit Segmented OTP Input */}
+        <div className="flex items-center justify-center gap-3 sm:gap-4">
           {digits.map((digit, idx) => (
             <input
               key={idx}
@@ -143,9 +142,9 @@ export function OtpVerificationCard({
               onChange={(e) => handleDigitChange(idx, e.target.value)}
               onKeyDown={(e) => handleKeyDown(idx, e)}
               onPaste={handlePaste}
-              aria-label={`Digit ${idx + 1} of verification code`}
+              aria-label={`Digit ${idx + 1} of 4-digit verification code`}
               className={cn(
-                'h-12 w-10 sm:h-14 sm:w-12 text-center text-xl font-extrabold tabular-nums rounded-xl border bg-[var(--spotza-white)] shadow-xs transition-all',
+                'h-14 w-12 sm:h-16 sm:w-14 text-center text-2xl font-extrabold tabular-nums rounded-2xl border bg-[var(--spotza-white)] shadow-xs transition-all',
                 'focus:outline-none focus:ring-2 focus:ring-[var(--spotza-emerald)] focus:border-[var(--spotza-emerald)]',
                 digit
                   ? 'border-[var(--spotza-emerald)] bg-[var(--spotza-mint)]/20 text-[var(--spotza-deep-forest)]'
@@ -164,7 +163,7 @@ export function OtpVerificationCard({
           isLoading={isVerifying}
           loadingText="Verifying Code..."
         >
-          Verify OTP &amp; Continue
+          Verify 4-Digit OTP &amp; Continue
         </Button>
 
         {/* Resend Cooldown & Change Destination Options */}
@@ -175,7 +174,7 @@ export function OtpVerificationCard({
             className="inline-flex items-center gap-1.5 font-semibold text-[var(--spotza-secondary-green)] hover:text-[var(--spotza-deep-forest)] transition-colors"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            Change {channelLabel === 'Email' ? 'Email' : 'Phone'}
+            Change {channelLabel === 'Email' ? 'Email' : 'Number'}
           </button>
 
           <div className="flex items-center gap-2">
@@ -201,8 +200,8 @@ export function OtpVerificationCard({
         <div className="rounded-xl bg-[var(--spotza-warm-white)] p-3 text-[11px] text-[var(--spotza-text-secondary)] flex items-start gap-2">
           <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--spotza-emerald)] mt-0.5" />
           <span>
-            Login OTPs are valid for 10 minutes. For security, never share your
-            verification code with anyone.
+            Account login OTPs are single-use and valid for 10 minutes. For security,
+            never share your login code with anyone.
           </span>
         </div>
       </form>

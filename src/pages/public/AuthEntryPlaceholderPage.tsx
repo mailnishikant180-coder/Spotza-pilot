@@ -6,9 +6,6 @@ import {
   Eye,
   EyeOff,
   KeyRound,
-  Mail,
-  MessageSquare,
-  Phone,
   ShieldAlert,
   Sparkles,
   UserCheck,
@@ -37,7 +34,8 @@ import {
 } from '@/src/constants/routes';
 import {
   SUPPORTED_DIAL_CODES,
-  requestLoginOtp,
+  detectAndNormalizeAuthIdentifier,
+  requestUnifiedLoginOtp,
   requestPasswordRecoveryEmail,
   signInWithEmailPassword,
   signUpWithEmailPassword,
@@ -50,7 +48,7 @@ import { cn } from '@/src/utils/cn';
 import { sanitizeInternalRedirectPath } from '@/src/utils/navigation';
 
 type AuthScreenTab = 'sign-in' | 'sign-up' | 'recovery';
-type LoginMethod = 'email-otp' | 'phone-otp' | 'email-password';
+type LoginMethod = 'unified-otp' | 'email-password';
 
 const OTP_COOLDOWN_SECONDS = 60;
 
@@ -81,10 +79,11 @@ export function AuthEntryPlaceholderPage() {
     return 'sign-in';
   });
 
-  // Default to passwordless Email OTP as recommended for pilot cost control
-  const [loginMethod, setLoginMethod] = useState<LoginMethod>('email-otp');
+  // Default to unified passwordless OTP login
+  const [loginMethod, setLoginMethod] = useState<LoginMethod>('unified-otp');
 
   // Input states
+  const [identifierInput, setIdentifierInput] = useState('');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -92,8 +91,9 @@ export function AuthEntryPlaceholderPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [countryCode, setCountryCode] = useState('+91');
   const [phone, setPhone] = useState('');
-  const [sendViaWhatsApp, setSendViaWhatsApp] = useState(false);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
+
+  const detectedIdentifier = detectAndNormalizeAuthIdentifier(identifierInput);
 
   // OTP Verification state
   const [otpSentTarget, setOtpSentTarget] = useState<string | null>(null);
@@ -151,15 +151,35 @@ export function AuthEntryPlaceholderPage() {
     }
   };
 
-  // Passwordless Email OTP Request
-  const handleRequestEmailOtp = async (e?: FormEvent) => {
+  // Unified Passwordless OTP Request (Auto-detects Email vs Phone)
+  const handleRequestUnifiedOtp = async (e?: FormEvent) => {
     e?.preventDefault();
     clearFeedback();
-    setIsSubmitting(true);
 
-    const res = await requestLoginOtp({
-      channel: 'email',
-      email,
+    const targetInput = identifierInput.trim() || email.trim();
+    if (!targetInput) {
+      setErrorMessage('Please enter an email address or mobile phone number.');
+      return;
+    }
+
+    const detected = detectAndNormalizeAuthIdentifier(targetInput);
+    if (!detected.isValid) {
+      setErrorMessage(
+        detected.errorMessage || 'Please enter a valid email address or 10-digit mobile number.'
+      );
+      return;
+    }
+
+    if (detected.type === 'phone') {
+      setErrorMessage(
+        `Phone messaging (${detected.normalized}) is deactivated during the pilot stage to protect development funds from carrier charges. Please use your email address for instant passwordless login.`
+      );
+      return;
+    }
+
+    setIsSubmitting(true);
+    const res = await requestUnifiedLoginOtp({
+      identifier: targetInput,
     });
     setIsSubmitting(false);
 
@@ -169,37 +189,12 @@ export function AuthEntryPlaceholderPage() {
     }
 
     setOtpSentTarget(res.data.destination);
-    setOtpChannel('email');
+    setOtpChannel(res.data.channel);
     setCooldownSeconds(res.data.cooldownSeconds || OTP_COOLDOWN_SECONDS);
     setInfoMessage(res.data.message);
   };
 
-  // Phone OTP Request (SMS / WhatsApp) — Prepared for Post-Revenue Activation
-  const handleRequestPhoneOtp = async (e?: FormEvent) => {
-    e?.preventDefault();
-    clearFeedback();
-    setIsSubmitting(true);
-
-    const res = await requestLoginOtp({
-      channel: 'sms',
-      countryCode,
-      phone,
-      sendViaWhatsApp,
-    });
-    setIsSubmitting(false);
-
-    if (!res.ok) {
-      setErrorMessage(res.error.message);
-      return;
-    }
-
-    setOtpSentTarget(res.data.destination);
-    setOtpChannel(sendViaWhatsApp ? 'whatsapp' : 'sms');
-    setCooldownSeconds(res.data.cooldownSeconds || OTP_COOLDOWN_SECONDS);
-    setInfoMessage(res.data.message);
-  };
-
-  // OTP Verification Submission
+  // 4-Digit Account Login OTP Verification Submission
   const handleVerifyOtp = async (token: string) => {
     if (!otpSentTarget) return;
     clearFeedback();
@@ -209,6 +204,7 @@ export function AuthEntryPlaceholderPage() {
       channel: otpChannel,
       identifier: otpSentTarget,
       token,
+      purpose: 'account_login',
     });
     setIsSubmitting(false);
 
@@ -393,12 +389,7 @@ export function AuthEntryPlaceholderPage() {
             isVerifying={isSubmitting}
             errorMessage={errorMessage}
             onVerify={handleVerifyOtp}
-            onResend={() => {
-              if (otpChannel === 'email') {
-                return handleRequestEmailOtp();
-              }
-              return handleRequestPhoneOtp();
-            }}
+            onResend={handleRequestUnifiedOtp}
             onChangeDestination={() => {
               setOtpSentTarget(null);
               clearFeedback();
@@ -446,68 +437,80 @@ export function AuthEntryPlaceholderPage() {
                 </div>
               )}
 
-              {/* SIGN IN: TWO DISTINCT AUTHENTICATION METHODS */}
+              {/* UNIFIED SIGN IN INTERFACE */}
               {activeTab === 'sign-in' && (
                 <div className="space-y-4">
-                  {/* Authentication Method Selector Tabs */}
-                  <div className="grid grid-cols-2 gap-2 border-b border-[var(--spotza-border-subtle)] pb-3">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        clearFeedback();
-                        setLoginMethod('email-otp');
-                      }}
-                      className={cn(
-                        'inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl border p-2.5 text-xs font-bold transition-all',
-                        loginMethod === 'email-otp'
-                          ? 'border-[var(--spotza-emerald)] bg-[var(--spotza-mint)] text-[var(--spotza-deep-forest)] shadow-xs'
-                          : 'border-[var(--spotza-border-subtle)] text-[var(--spotza-text-secondary)] hover:text-[var(--spotza-deep-forest)]'
-                      )}
-                    >
-                      <Mail className="h-4 w-4 text-[var(--spotza-emerald)]" />
-                      <span>Email OTP (Active)</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        clearFeedback();
-                        setLoginMethod('phone-otp');
-                      }}
-                      className={cn(
-                        'inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl border p-2.5 text-xs font-bold transition-all',
-                        loginMethod === 'phone-otp'
-                          ? 'border-[var(--spotza-emerald)] bg-[var(--spotza-mint)] text-[var(--spotza-deep-forest)] shadow-xs'
-                          : 'border-[var(--spotza-border-subtle)] text-[var(--spotza-text-secondary)] hover:text-[var(--spotza-deep-forest)]'
-                      )}
-                    >
-                      <Phone className="h-4 w-4 text-[var(--spotza-emerald)]" />
-                      <span>Phone OTP (SMS / WA)</span>
-                    </button>
-                  </div>
-
-                  {/* OPTION B: EMAIL OTP LOGIN */}
-                  {loginMethod === 'email-otp' && (
-                    <form onSubmit={handleRequestEmailOtp} className="space-y-4">
+                  {loginMethod !== 'email-password' ? (
+                    <form onSubmit={handleRequestUnifiedOtp} className="space-y-4">
+                      {/* Passwordless Pilot Info Banner */}
                       <div className="rounded-xl bg-[var(--spotza-mint)]/30 border border-[var(--spotza-emerald)]/30 p-3 text-xs text-[var(--spotza-deep-forest)]">
                         <p className="font-bold flex items-center gap-1.5">
                           <Sparkles className="h-4 w-4 text-[var(--spotza-emerald)]" />
-                          <span>Cost-Free Passwordless Pilot Login</span>
+                          <span>Unified Passwordless Login</span>
                         </p>
                         <p className="mt-1 text-[11px] leading-relaxed text-[var(--spotza-text-secondary)]">
-                          Enter your email address to receive an instant, secure 6-digit login code. No passwords required.
+                          Enter your email address or mobile phone number to receive an instant, secure 4-digit login code.
                         </p>
                       </div>
 
-                      <Input
-                        label="Email Address"
-                        type="email"
-                        autoComplete="email"
-                        placeholder="driver@example.com"
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        required
-                      />
+                      {/* Single Input Field for Email or Mobile Number */}
+                      <div className="space-y-1.5">
+                        <Input
+                          label="Email address or mobile number"
+                          type="text"
+                          inputMode="text"
+                          autoComplete="username"
+                          placeholder="driver@example.com or 9876543210"
+                          value={identifierInput}
+                          onChange={(e) => {
+                            setIdentifierInput(e.target.value);
+                            if (errorMessage) clearFeedback();
+                          }}
+                          required
+                        />
+
+                        {/* Live Input Type Detection & Helpful Feedback */}
+                        {identifierInput.trim().length > 0 && (
+                          <div className="space-y-2 pt-1">
+                            {detectedIdentifier.type === 'email' && (
+                              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--spotza-emerald)]">
+                                <Badge variant="success" showIcon={false}>
+                                  Email Detected
+                                </Badge>
+                                <span>Active passwordless channel (4-digit OTP)</span>
+                              </div>
+                            )}
+
+                            {detectedIdentifier.type === 'phone' && (
+                              <div className="space-y-2">
+                                <div className="flex items-center gap-2 text-xs font-semibold text-amber-800">
+                                  <Badge variant="warning" showIcon={false}>
+                                    {detectedIdentifier.detectedCountry || 'Mobile Number'}
+                                  </Badge>
+                                  <span className="font-mono">{detectedIdentifier.normalized}</span>
+                                </div>
+
+                                {/* Transparent Cost-Control Pilot Notice for Phone Authentication */}
+                                <div className="rounded-xl bg-amber-500/10 border border-amber-500/25 p-3 text-xs text-amber-900">
+                                  <p className="font-bold flex items-center gap-1.5">
+                                    <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+                                    <span>Phone Messaging: Deactivated for Pilot</span>
+                                  </p>
+                                  <p className="mt-1 text-[11px] leading-relaxed text-amber-800">
+                                    To eliminate third-party carrier messaging fees during the pilot development stage, SMS and WhatsApp OTP delivery is deactivated. Please sign in using your <strong>email address</strong> to receive an instant, free 4-digit verification code.
+                                  </p>
+                                </div>
+                              </div>
+                            )}
+
+                            {detectedIdentifier.type === 'invalid' && identifierInput.trim().length >= 4 && (
+                              <p className="text-[11px] text-[var(--spotza-text-secondary)]">
+                                Tip: Enter a valid email format (e.g. user@example.com) or a 10-digit mobile number.
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </div>
 
                       <Button
                         type="submit"
@@ -518,7 +521,9 @@ export function AuthEntryPlaceholderPage() {
                         loadingText="Sending OTP..."
                         rightIcon={<ArrowRight className="h-4 w-4" />}
                       >
-                        Send 6-Digit Email OTP
+                        {detectedIdentifier.type === 'phone'
+                          ? 'Continue with Phone (Deactivated in Pilot)'
+                          : 'Send 4-Digit Login OTP'}
                       </Button>
 
                       <div className="text-center pt-2">
@@ -531,97 +536,8 @@ export function AuthEntryPlaceholderPage() {
                         </button>
                       </div>
                     </form>
-                  )}
-
-                  {/* OPTION A: PHONE NUMBER (SMS / WHATSAPP) LOGIN */}
-                  {loginMethod === 'phone-otp' && (
-                    <form onSubmit={handleRequestPhoneOtp} className="space-y-4">
-                      {/* Prepared State & Cost Control Notice */}
-                      <div className="rounded-xl bg-amber-500/10 border border-amber-500/25 p-3 text-xs text-amber-900">
-                        <p className="font-bold flex items-center gap-1.5">
-                          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
-                          <span>Phone Gateway: Prepared (Deactivated for Pilot)</span>
-                        </p>
-                        <p className="mt-1 text-[11px] leading-relaxed text-amber-800">
-                          To protect pilot development funds, commercial SMS and WhatsApp messaging providers will be activated after funding and revenue generation. Please use <strong>Email OTP</strong> to sign in.
-                        </p>
-                      </div>
-
-                      {/* Country Code & Phone Number Input */}
-                      <div className="space-y-1.5">
-                        <label
-                          htmlFor="phone-input"
-                          className="block text-xs font-bold text-[var(--spotza-deep-forest)]"
-                        >
-                          Mobile Phone Number
-                        </label>
-                        <div className="flex gap-2">
-                          <select
-                            value={countryCode}
-                            onChange={(e) => setCountryCode(e.target.value)}
-                            aria-label="Select Country Dial Code"
-                            className="w-36 rounded-xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-white)] px-2 py-2 text-xs font-semibold text-[var(--spotza-text-primary)] focus:border-[var(--spotza-emerald)] focus:outline-none"
-                          >
-                            {SUPPORTED_DIAL_CODES.map((item) => (
-                              <option key={item.code} value={item.code}>
-                                {item.flag} {item.code}
-                              </option>
-                            ))}
-                          </select>
-                          <input
-                            id="phone-input"
-                            type="tel"
-                            inputMode="tel"
-                            placeholder="9876543210"
-                            value={phone}
-                            onChange={(e) => setPhone(e.target.value)}
-                            className="flex-1 rounded-xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-white)] px-3 py-2 text-xs font-semibold text-[var(--spotza-text-primary)] focus:border-[var(--spotza-emerald)] focus:outline-none"
-                            required
-                          />
-                        </div>
-                      </div>
-
-                      {/* Optional WhatsApp Checkbox */}
-                      <Checkbox
-                        checked={sendViaWhatsApp}
-                        onChange={(e) => setSendViaWhatsApp(e.target.checked)}
-                        label={
-                          <span className="flex items-center gap-1.5 text-xs font-medium text-[var(--spotza-deep-forest)]">
-                            <MessageSquare className="h-3.5 w-3.5 text-emerald-600" />
-                            <span>Send OTP on WhatsApp</span>
-                            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
-                              Optional
-                            </span>
-                          </span>
-                        }
-                      />
-
-                      <Button
-                        type="submit"
-                        variant="primary"
-                        size="lg"
-                        fullWidth
-                        isLoading={isSubmitting}
-                        loadingText="Requesting OTP..."
-                        rightIcon={<ArrowRight className="h-4 w-4" />}
-                      >
-                        {sendViaWhatsApp ? 'Send OTP via WhatsApp' : 'Send OTP via SMS'}
-                      </Button>
-
-                      <div className="text-center pt-2">
-                        <button
-                          type="button"
-                          onClick={() => setLoginMethod('email-otp')}
-                          className="text-xs text-[var(--spotza-emerald)] hover:underline font-semibold"
-                        >
-                          ← Switch to active Email OTP login
-                        </button>
-                      </div>
-                    </form>
-                  )}
-
-                  {/* LEGACY PASSWORD SIGN IN OPTION */}
-                  {loginMethod === 'email-password' && (
+                  ) : (
+                    /* PASSWORD SIGN IN OPTION */
                     <form onSubmit={handleEmailPasswordLogin} className="space-y-4">
                       <Input
                         label="Email Address"
@@ -661,10 +577,10 @@ export function AuthEntryPlaceholderPage() {
                         <div className="flex justify-between items-center text-xs">
                           <button
                             type="button"
-                            onClick={() => setLoginMethod('email-otp')}
+                            onClick={() => setLoginMethod('unified-otp')}
                             className="font-semibold text-[var(--spotza-emerald)] hover:underline"
                           >
-                            ← Use Email OTP instead
+                            ← Use 4-Digit OTP instead
                           </button>
                           <button
                             type="button"
@@ -705,11 +621,11 @@ export function AuthEntryPlaceholderPage() {
                         type="button"
                         onClick={() => {
                           setActiveTab('sign-in');
-                          setLoginMethod('email-otp');
+                          setLoginMethod('unified-otp');
                         }}
                         className="font-bold underline text-[var(--spotza-deep-forest)]"
                       >
-                        Email OTP
+                        4-Digit OTP
                       </button>{' '}
                       without setting a password.
                     </p>
