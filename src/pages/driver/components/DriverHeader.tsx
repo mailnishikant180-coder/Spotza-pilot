@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { ArrowLeft, ArrowLeftRight, CarFront } from 'lucide-react';
+import { ArrowLeft, ArrowLeftRight, Bell, CarFront } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { useAuth } from '@/src/app/AuthContext';
 import { RoleSwitcherModal } from '@/src/app/RoleSwitcherModal';
 import {
   Avatar,
@@ -10,7 +11,7 @@ import {
   IconButton,
   Logo,
 } from '@/src/components';
-import { DRIVER_ROUTES } from '@/src/constants/routes';
+import { DRIVER_ROUTES, NOTIFICATION_ROUTES } from '@/src/constants/routes';
 import { cn } from '@/src/utils/cn';
 import { useDriverState } from '../context/DriverStateContext';
 
@@ -24,6 +25,7 @@ const DESKTOP_NAV_ITEMS = [
 export function DriverHeader() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
+  const { isAuthenticated } = useAuth();
   const { defaultVehicle } = useDriverState();
   const [isRoleModalOpen, setIsRoleModalOpen] = useState(false);
 
@@ -113,6 +115,15 @@ export function DriverHeader() {
           </nav>
 
           <div className="flex shrink-0 items-center gap-2">
+            {isAuthenticated && (
+              <IconButton
+                ariaLabel="Notifications Inbox"
+                variant="ghost"
+                size="sm"
+                icon={<Bell className="h-4 w-4 text-[var(--spotza-deep-forest)]" />}
+                onClick={() => navigate(NOTIFICATION_ROUTES.INBOX)}
+              />
+            )}
             <Button
               variant="outline"
               size="sm"

@@ -1,16 +1,24 @@
 import { useState } from 'react';
-import { ArrowLeftRight, Home, User } from 'lucide-react';
+import { ArrowLeftRight, Bell, Home, User, Wallet } from 'lucide-react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/src/app/AuthContext';
 import { RoleActivationGate } from '@/src/app/RoleActivationGate';
 import { RoleSwitcherModal } from '@/src/app/RoleSwitcherModal';
-import { Avatar, Badge, Button, Container, Logo } from '@/src/components';
-import { OWNER_ROUTES } from '@/src/constants/routes';
+import {
+  Avatar,
+  Badge,
+  Button,
+  Container,
+  IconButton,
+  Logo,
+} from '@/src/components';
+import { NOTIFICATION_ROUTES, OWNER_ROUTES } from '@/src/constants/routes';
 import { cn } from '@/src/utils/cn';
 
 const OWNER_NAV_ITEMS = [
-  { label: 'OwnerDashboard', path: OWNER_ROUTES.DASHBOARD, icon: Home },
-  { label: 'OwnerProfile', path: OWNER_ROUTES.PROFILE, icon: User },
+  { label: 'Dashboard', path: OWNER_ROUTES.DASHBOARD, icon: Home },
+  { label: 'Earnings', path: OWNER_ROUTES.EARNINGS, icon: Wallet },
+  { label: 'Profile', path: OWNER_ROUTES.PROFILE, icon: User },
 ] as const;
 
 export function OwnerLayout() {
@@ -70,6 +78,13 @@ export function OwnerLayout() {
           </nav>
 
           <div className="flex shrink-0 items-center gap-2">
+            <IconButton
+              ariaLabel="Notifications Inbox"
+              variant="ghost"
+              size="sm"
+              icon={<Bell className="h-4 w-4 text-[var(--spotza-deep-forest)]" />}
+              onClick={() => navigate(NOTIFICATION_ROUTES.INBOX)}
+            />
             <Button
               variant="outline"
               size="sm"
@@ -105,7 +120,7 @@ export function OwnerLayout() {
         aria-label="Owner mobile navigation"
         className="fixed right-0 bottom-0 left-0 z-40 border-t border-[var(--spotza-border-subtle)] bg-[var(--spotza-white)]/95 backdrop-blur-md md:hidden"
       >
-        <div className="mx-auto grid h-16 max-w-md grid-cols-2 items-center px-4">
+        <div className="mx-auto grid h-16 max-w-md grid-cols-3 items-center px-4">
           {OWNER_NAV_ITEMS.map((item) => {
             const active = pathname === item.path;
             const Icon = item.icon;

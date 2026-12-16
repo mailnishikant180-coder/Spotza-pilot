@@ -9,7 +9,7 @@ import {
   MapPin,
   Plus,
 } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/src/app/AuthContext';
 import { RoleSwitcherModal } from '@/src/app/RoleSwitcherModal';
 import {
@@ -31,6 +31,7 @@ import {
   DEMO_HOST_BOOKINGS,
 } from '@/src/data/hostDemoData';
 import { NEHRU_PLACE_CENTER } from '@/src/data/ncrLocations';
+import { DEMO_PRIMARY_ACCOUNT_ID } from '@/src/services/authService';
 import {
   createParkingListing,
   createParkingProperty,
@@ -57,6 +58,10 @@ interface DemoBusinessPropertyWithCoords extends BusinessProperty {
 
 export function BusinessDashboard() {
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const baseRoute = pathname.startsWith(BUSINESS_ROUTES.ALIAS_DASHBOARD)
+    ? BUSINESS_ROUTES.ALIAS_DASHBOARD
+    : BUSINESS_ROUTES.DASHBOARD;
   const { account, authUser, isLiveBackend, businessProfile, customerProfile } =
     useAuth();
   const [activeTab, setActiveTab] = useState<BusinessTab>('properties');
@@ -69,6 +74,7 @@ export function BusinessDashboard() {
   const [liveProperties, setLiveProperties] = useState<
     readonly ParkingPropertyRow[]
   >([]);
+  const [liveLoadError, setLiveLoadError] = useState<string | null>(null);
   const [liveBusinessProfileId, setLiveBusinessProfileId] = useState<
     string | null
   >(null);
@@ -94,9 +100,11 @@ export function BusinessDashboard() {
   const loadPartnerLiveProperties = useCallback(async () => {
     if (!isLiveBackend || !authUser) {
       setLiveProperties([]);
+      setLiveLoadError(null);
       return;
     }
     setIsLoadingLive(true);
+    setLiveLoadError(null);
     const [bpRes, propRes] = await Promise.all([
       getBusinessProfilesByOwner(authUser.id),
       getOwnerProperties(authUser.id),
@@ -108,6 +116,9 @@ export function BusinessDashboard() {
     }
     if (propRes.ok) {
       setLiveProperties(propRes.data);
+    } else {
+      setLiveProperties([]);
+      setLiveLoadError(propRes.error.message);
     }
   }, [authUser, isLiveBackend]);
 
@@ -121,29 +132,33 @@ export function BusinessDashboard() {
     [properties, account?.accountId]
   );
 
-  const partnerBookings = useMemo(
-    () =>
-      DEMO_HOST_BOOKINGS.filter(
-        (item) =>
-          item.accountId === account?.accountId &&
-          item.roleScope === 'business-partner'
-      ),
-    [account?.accountId]
-  );
+  const partnerBookings = useMemo(() => {
+    const targetAccountId = isLiveBackend
+      ? DEMO_PRIMARY_ACCOUNT_ID
+      : account?.accountId;
+    return DEMO_HOST_BOOKINGS.filter(
+      (item) =>
+        item.accountId === targetAccountId &&
+        item.roleScope === 'business-partner'
+    );
+  }, [account?.accountId, isLiveBackend]);
 
   const totalBays = useMemo(
     () => partnerProperties.reduce((sum, prop) => sum + prop.totalBaysDemo, 0),
     [partnerProperties]
   );
 
-  const monthlyRevenueEstimate = useMemo(
-    () =>
-      partnerProperties.reduce(
-        (sum, prop) => sum + prop.monthlyRevenueEstimate,
-        0
-      ),
-    [partnerProperties]
-  );
+  const monthlyRevenueEstimate = useMemo(() => {
+    if (isLiveBackend) {
+      return DEMO_BUSINESS_PROPERTIES.filter(
+        (prop) => prop.partnerAccountId === DEMO_PRIMARY_ACCOUNT_ID
+      ).reduce((sum, prop) => sum + prop.monthlyRevenueEstimate, 0);
+    }
+    return partnerProperties.reduce(
+      (sum, prop) => sum + prop.monthlyRevenueEstimate,
+      0
+    );
+  }, [isLiveBackend, partnerProperties]);
 
   const propertyMapMarkers = useMemo<readonly ParkingMapMarker[]>(() => {
     if (isLiveBackend) {
@@ -367,7 +382,7 @@ export function BusinessDashboard() {
             </Badge>
           </div>
           <h1 className="text-2xl font-extrabold tracking-tight text-[var(--spotza-deep-forest)] sm:text-3xl">
-            BusinessDashboard
+            Business Dashboard
           </h1>
           <p className="text-sm text-[var(--spotza-text-secondary)]">
             {businessProfile?.businessName} · Managed by{' '}
@@ -389,8 +404,15 @@ export function BusinessDashboard() {
           <Button
             variant="outline"
             size="sm"
+            onClick={() => navigate(`${baseRoute}/earnings`)}
+          >
+            Earnings Ledger
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
             rightIcon={<ArrowRight className="h-4 w-4" />}
-            onClick={() => navigate(BUSINESS_ROUTES.PROFILE)}
+            onClick={() => navigate(`${baseRoute}/profile`)}
           >
             Business Profile
           </Button>
@@ -410,6 +432,13 @@ export function BusinessDashboard() {
           ? 'Commercial properties require confirmed parking entrance pins and save directly to Supabase under your partner account.'
           : `Commercial properties are scoped to ${account?.accountId} in Demo Mode.`}
       </Alert>
+
+      {isLiveBackend && liveLoadError && (
+        <Alert variant="warning" title="Supabase Commercial Query Unavailable">
+          {liveLoadError} Database tables may not be migrated yet; sample
+          operational previews remain available.
+        </Alert>
+      )}
 
       {saveFeedback && (
         <Alert
@@ -688,9 +717,18 @@ export function BusinessDashboard() {
       {activeTab === 'revenue' && (
         <Card
           header={
-            <h2 className="text-base font-bold text-[var(--spotza-deep-forest)]">
-              Property Management &amp; Operations Placeholder
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-[var(--spotza-deep-forest)]">
+                Commercial Earnings &amp; Operations Preview
+              </h2>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => navigate(`${baseRoute}/earnings`)}
+              >
+                Open Earnings Ledger
+              </Button>
+            </div>
           }
         >
           <div className="space-y-2 text-sm text-[var(--spotza-text-secondary)]">

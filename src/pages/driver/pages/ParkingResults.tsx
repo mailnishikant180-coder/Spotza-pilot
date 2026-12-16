@@ -63,6 +63,7 @@ export function ParkingResults() {
   const {
     parkingSpaces,
     liveConfirmedListings,
+    liveListingsError,
     driverLocation,
     selectedOrigin,
     selectedOriginLabel,
@@ -357,6 +358,13 @@ export function ParkingResults() {
           compact
         />
       </Card>
+
+      {isLiveBackend && liveListingsError && (
+        <Alert variant="warning" title="Live Supabase Listings Unavailable">
+          {liveListingsError} Showing verified demo pilot listings below until
+          database migrations are applied.
+        </Alert>
+      )}
 
       {/* Confirmed Database Listings from Supabase `public_parking_discovery` */}
       {isLiveBackend && filteredLiveListings.length > 0 && (

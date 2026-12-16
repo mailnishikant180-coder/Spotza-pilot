@@ -28,6 +28,7 @@ import {
 } from '@/src/components';
 import { OWNER_ROUTES } from '@/src/constants/routes';
 import { DEMO_HOST_BOOKINGS, DEMO_OWNER_LISTINGS } from '@/src/data/hostDemoData';
+import { DEMO_PRIMARY_ACCOUNT_ID } from '@/src/services/authService';
 import {
   createParkingListing,
   createParkingProperty,
@@ -75,6 +76,7 @@ export function OwnerDashboard() {
   const [liveProperties, setLiveProperties] = useState<
     readonly ParkingPropertyRow[]
   >([]);
+  const [liveLoadError, setLiveLoadError] = useState<string | null>(null);
   const [isLoadingLive, setIsLoadingLive] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState<{
@@ -98,15 +100,20 @@ export function OwnerDashboard() {
   const loadOwnerLiveProperties = useCallback(async () => {
     if (!isLiveBackend || !authUser) {
       setLiveProperties([]);
+      setLiveLoadError(null);
       return;
     }
     setIsLoadingLive(true);
+    setLiveLoadError(null);
     const res = await getOwnerProperties(authUser.id);
     setIsLoadingLive(false);
     if (res.ok) {
       setLiveProperties(
         res.data.filter((prop) => prop.business_profile_id === null)
       );
+    } else {
+      setLiveProperties([]);
+      setLiveLoadError(res.error.message);
     }
   }, [authUser, isLiveBackend]);
 
@@ -120,21 +127,25 @@ export function OwnerDashboard() {
     [listings, account?.accountId]
   );
 
-  const ownerBookings = useMemo(
-    () =>
-      DEMO_HOST_BOOKINGS.filter(
-        (item) =>
-          item.accountId === account?.accountId &&
-          item.roleScope === 'individual-owner'
-      ),
-    [account?.accountId]
-  );
+  const ownerBookings = useMemo(() => {
+    const targetAccountId = isLiveBackend
+      ? DEMO_PRIMARY_ACCOUNT_ID
+      : account?.accountId;
+    return DEMO_HOST_BOOKINGS.filter(
+      (item) =>
+        item.accountId === targetAccountId &&
+        item.roleScope === 'individual-owner'
+    );
+  }, [account?.accountId, isLiveBackend]);
 
-  const estimatedMonthlyTotal = useMemo(
-    () =>
-      ownerListings.reduce((sum, item) => sum + item.monthlyEstimate, 0),
-    [ownerListings]
-  );
+  const estimatedMonthlyTotal = useMemo(() => {
+    if (isLiveBackend) {
+      return DEMO_OWNER_LISTINGS.filter(
+        (item) => item.ownerAccountId === DEMO_PRIMARY_ACCOUNT_ID
+      ).reduce((sum, item) => sum + item.monthlyEstimate, 0);
+    }
+    return ownerListings.reduce((sum, item) => sum + item.monthlyEstimate, 0);
+  }, [isLiveBackend, ownerListings]);
 
   const handleTabChange = (tab: OwnerDashboardTab) => {
     setActiveTab(tab);
@@ -364,7 +375,7 @@ export function OwnerDashboard() {
             </Badge>
           </div>
           <h1 className="text-2xl font-extrabold tracking-tight text-[var(--spotza-deep-forest)] sm:text-3xl">
-            OwnerDashboard
+            Owner Dashboard
           </h1>
           <p className="text-sm text-[var(--spotza-text-secondary)]">
             {customerProfile?.fullName} · {ownerProfile?.displayLabel}
@@ -381,6 +392,13 @@ export function OwnerDashboard() {
             onClick={() => setIsRoleModalOpen(true)}
           >
             Switch Role
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => navigate(OWNER_ROUTES.EARNINGS)}
+          >
+            Earnings Ledger
           </Button>
           <Button
             variant="outline"
@@ -406,6 +424,13 @@ export function OwnerDashboard() {
           ? 'New and edited properties require explicit parking entrance confirmation and save securely to Supabase under your owner account. Exact street numbers stay private from public discovery.'
           : `Demo Mode active for ${account?.accountId}. Entrance pin selection works interactively locally; connect Supabase to persist real owner properties.`}
       </Alert>
+
+      {isLiveBackend && liveLoadError && (
+        <Alert variant="warning" title="Supabase Property Query Unavailable">
+          {liveLoadError} Database tables may not be migrated yet; preview tabs
+          remain functional.
+        </Alert>
+      )}
 
       {saveFeedback && (
         <Alert
@@ -681,18 +706,27 @@ export function OwnerDashboard() {
       {activeTab === 'earnings' && (
         <Card
           header={
-            <h2 className="text-base font-bold text-[var(--spotza-deep-forest)]">
-              Owner Earnings Placeholder
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-[var(--spotza-deep-forest)]">
+                Owner Earnings Preview (Sample Data)
+              </h2>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => navigate(OWNER_ROUTES.EARNINGS)}
+              >
+                Open Full Earnings Page
+              </Button>
+            </div>
           }
         >
           <div className="space-y-2 text-sm text-[var(--spotza-text-secondary)]">
             <p>
-              Estimated monthly demo potential across {ownerListings.length}{' '}
-              listed spaces:{' '}
+              Sample monthly demo benchmark across owner spaces:{' '}
               <strong className="text-[var(--spotza-deep-forest)]">
                 ${estimatedMonthlyTotal.toFixed(2)}
-              </strong>
+              </strong>{' '}
+              (placeholder preview)
             </p>
             <p className="text-xs">{ownerProfile?.payoutSchedulePlaceholder}</p>
           </div>

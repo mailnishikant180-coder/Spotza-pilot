@@ -8,7 +8,7 @@ import {
   ShieldCheck,
   Wallet,
 } from 'lucide-react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '@/src/app/AuthContext';
 import {
   Alert,
@@ -21,7 +21,14 @@ import {
 import { DRIVER_ROUTES } from '@/src/constants/routes';
 import { bookingService } from '@/src/services';
 import { useDriverState } from '@/src/pages/driver/context/DriverStateContext';
-import { formatCurrency } from '@/src/pages/driver/utils/parkingFilters';
+import type {
+  BookingDurationMode,
+  VehicleCategory,
+} from '@/src/pages/driver/types/driver.types';
+import {
+  calculateEstimatedBookingPrice,
+  formatCurrency,
+} from '@/src/pages/driver/utils/parkingFilters';
 import { cn } from '@/src/utils/cn';
 
 export type PaymentMethodId =
@@ -41,11 +48,21 @@ interface PaymentMethodOption {
   icon: typeof CreditCard;
 }
 
+interface PaymentNavigationState {
+  entryDate?: string;
+  entryTime?: string;
+  durationHours?: number;
+  durationMode?: BookingDurationMode;
+  vehicleId?: string | null;
+  vehicleLabel?: string;
+  vehicleCategory?: VehicleCategory;
+}
+
 const PAYMENT_OPTIONS: readonly PaymentMethodOption[] = [
   {
     id: 'upi',
     title: 'UPI (GPay, PhonePe, Paytm)',
-    subtitle: 'Instant secure UPI transfer with zero gateway surcharge',
+    subtitle: 'Instant UPI transfer preview with zero gateway surcharge',
     isOnline: true,
     requiresOwnerApproval: false,
     icon: Wallet,
@@ -53,7 +70,7 @@ const PAYMENT_OPTIONS: readonly PaymentMethodOption[] = [
   {
     id: 'credit_card',
     title: 'Credit Card',
-    subtitle: 'Visa, Mastercard, RuPay & Amex supported securely',
+    subtitle: 'Visa, Mastercard, RuPay & Amex supported (Preview)',
     isOnline: true,
     requiresOwnerApproval: false,
     icon: CreditCard,
@@ -61,7 +78,7 @@ const PAYMENT_OPTIONS: readonly PaymentMethodOption[] = [
   {
     id: 'debit_card',
     title: 'Debit Card',
-    subtitle: 'All major Indian and international debit cards',
+    subtitle: 'Major domestic and international debit cards (Preview)',
     isOnline: true,
     requiresOwnerApproval: false,
     icon: CreditCard,
@@ -69,7 +86,7 @@ const PAYMENT_OPTIONS: readonly PaymentMethodOption[] = [
   {
     id: 'net_banking',
     title: 'Net Banking',
-    subtitle: 'Direct debit from SBI, HDFC, ICICI, Axis and 50+ banks',
+    subtitle: 'Bank transfer gateway selection preview',
     isOnline: true,
     requiresOwnerApproval: false,
     icon: ShieldCheck,
@@ -77,7 +94,7 @@ const PAYMENT_OPTIONS: readonly PaymentMethodOption[] = [
   {
     id: 'wallet',
     title: 'Digital Wallets',
-    subtitle: 'PayTM Wallet, Mobikwik, Amazon Pay',
+    subtitle: 'Mobile wallet checkout preview',
     isOnline: true,
     requiresOwnerApproval: false,
     icon: Wallet,
@@ -85,18 +102,42 @@ const PAYMENT_OPTIONS: readonly PaymentMethodOption[] = [
   {
     id: 'cash',
     title: 'Cash on Arrival / Pay at Parking',
-    subtitle: 'Pay directly to the parking operator at entrance (Enabled by property owner)',
+    subtitle:
+      'Pay directly to the parking operator at entrance (Subject to host approval)',
     isOnline: false,
     requiresOwnerApproval: true,
     icon: Clock,
   },
 ];
 
+function mapVehicleCategoryToDb(category: VehicleCategory): string {
+  switch (category) {
+    case 'two-wheeler':
+      return 'two_wheeler';
+    case 'suv':
+      return 'suv';
+    case 'commercial':
+      return 'commercial';
+    case 'car':
+    default:
+      return 'car';
+  }
+}
+
 export function PaymentSelectionPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
+  const navState = (location.state as PaymentNavigationState | null) ?? null;
+
   const { authUser, isLiveBackend } = useAuth();
-  const { parkingSpaces, searchCriteria, addDemoPreviewBooking } = useDriverState();
+  const {
+    parkingSpaces,
+    liveConfirmedListings,
+    defaultVehicle,
+    searchCriteria,
+    addDemoPreviewBooking,
+  } = useDriverState();
 
   const [selectedMethod, setSelectedMethod] = useState<PaymentMethodId>('upi');
   const [upiIdInput, setUpiIdInput] = useState('');
@@ -104,15 +145,42 @@ export function PaymentSelectionPage() {
   const [paymentError, setPaymentError] = useState<string | null>(null);
 
   const space = parkingSpaces.find((item) => item.id === id);
+  const liveListing = !space
+    ? liveConfirmedListings.find((item) => item.listing_id === id) ?? null
+    : null;
+
+  if (!space && liveListing) {
+    return (
+      <Container maxWidth="md" className="space-y-4 py-12">
+        <Alert variant="warning" title="Live Checkout Pending Backend Migrations">
+          Live payment and atomic reservation RPCs for{' '}
+          <strong>{liveListing.title}</strong> require database migrations and
+          live payment gateway configuration before charges can be processed.
+        </Alert>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => navigate(`/driver/parking/${liveListing.listing_id}`)}
+        >
+          Back to Listing Details
+        </Button>
+      </Container>
+    );
+  }
 
   if (!space) {
     return (
       <Container maxWidth="md" className="py-12">
         <Alert variant="warning" title="Parking Space Not Found">
-          Unable to load booking details for this parking space. Return to search.
+          Unable to load booking details for this parking space. Return to
+          search.
         </Alert>
         <div className="mt-4">
-          <Button variant="primary" size="sm" onClick={() => navigate(DRIVER_ROUTES.SEARCH)}>
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => navigate(DRIVER_ROUTES.SEARCH)}
+          >
             Return to Search
           </Button>
         </div>
@@ -120,38 +188,73 @@ export function PaymentSelectionPage() {
     );
   }
 
-  const hourlyRate = space.hourlyRate;
-  const serviceFee = Number((hourlyRate * 0.08).toFixed(2));
-  const taxAmount = Number(((hourlyRate + serviceFee) * 0.18).toFixed(2));
-  const totalPayable = Number((hourlyRate + serviceFee + taxAmount).toFixed(2));
+  const entryDate = navState?.entryDate ?? searchCriteria.date;
+  const entryTime = navState?.entryTime ?? searchCriteria.arrivalTime;
+  const durationMode: BookingDurationMode = navState?.durationMode ?? 'hourly';
+  const durationHours =
+    typeof navState?.durationHours === 'number' && navState.durationHours > 0
+      ? navState.durationHours
+      : 2;
+  const vehicleLabel =
+    navState?.vehicleLabel ?? defaultVehicle?.label ?? 'Default Demo Vehicle';
+  const vehicleCategory =
+    navState?.vehicleCategory ?? defaultVehicle?.category ?? 'car';
+
+  const priceEstimate = calculateEstimatedBookingPrice(
+    space.hourlyRate,
+    space.dailyCap,
+    durationHours,
+    durationMode,
+    space.monthlyRate
+  );
+  const baseAmount = priceEstimate.subtotal;
+  const serviceFee = priceEstimate.serviceEstimate;
+  const taxAmount = Number(((baseAmount + serviceFee) * 0.18).toFixed(2));
+  const totalPayable = Number((baseAmount + serviceFee + taxAmount).toFixed(2));
+
+  const durationSummaryLabel =
+    durationMode === 'monthly'
+      ? '1 Month (Demo Pass)'
+      : durationMode === 'daily'
+        ? '24 hours (Daily Cap)'
+        : `${durationHours} ${durationHours === 1 ? 'hour' : 'hours'} (Hourly)`;
 
   const handleConfirmPayment = async () => {
     if (selectedMethod === 'upi' && !upiIdInput.trim()) {
-      setPaymentError('Please enter a valid UPI ID (e.g., username@okaxis) to proceed with UPI.');
+      setPaymentError(
+        'Please enter a valid UPI ID (e.g., username@okaxis) to preview UPI checkout.'
+      );
       return;
     }
     setPaymentError(null);
     setIsProcessingPayment(true);
 
     try {
-      if (isLiveBackend && authUser) {
+      // Demo sample listings use synthetic IDs (`demo-spot-*`) that are not UUIDs
+      // in Supabase `parking_listings`; only attempt RPC if this is not a demo spot.
+      if (isLiveBackend && authUser && !space.isDemoData) {
         const bookingRef = `SPT-${Math.floor(100000 + Math.random() * 900000)}`;
-        const now = new Date();
-        const startIso = now.toISOString();
-        const endIso = new Date(now.getTime() + 2 * 3600 * 1000).toISOString();
+        const startDate = new Date(`${entryDate}T${entryTime}:00`);
+        const validStart = Number.isNaN(startDate.getTime())
+          ? new Date()
+          : startDate;
+        const startIso = validStart.toISOString();
+        const endIso = new Date(
+          validStart.getTime() + durationHours * 3600 * 1000
+        ).toISOString();
 
         const res = await bookingService.createAtomicBooking({
           driverUserId: authUser.id,
           listingId: space.id,
           parkingSpaceId: null,
-          vehicleId: null,
+          vehicleId: navState?.vehicleId ?? null,
           startDatetime: startIso,
           endDatetime: endIso,
-          vehicleCategory: 'car',
-          durationMode: 'hourly',
-          baseAmount: hourlyRate,
+          vehicleCategory: mapVehicleCategoryToDb(vehicleCategory),
+          durationMode,
+          baseAmount,
           serviceFeeAmount: serviceFee,
-          taxAmount: taxAmount,
+          taxAmount,
           totalAmount: totalPayable,
           bookingReference: bookingRef,
         });
@@ -163,25 +266,29 @@ export function PaymentSelectionPage() {
         }
       }
 
-      // Add demo preview booking for local UI state sync
       addDemoPreviewBooking({
         parkingId: space.id,
         parkingName: space.name,
         area: space.area,
         address: space.address,
-        dateLabel: searchCriteria.date,
-        timeRangeLabel: `From ${searchCriteria.arrivalTime} · 2 hrs`,
-        durationLabel: '2 hours',
-        durationHours: 2,
-        vehicleLabel: 'Default Demo Vehicle',
+        dateLabel: `${entryDate} (Demo Preview)`,
+        timeRangeLabel:
+          durationMode === 'monthly'
+            ? 'Monthly Demo Pass'
+            : `From ${entryTime} · ${durationHours}h`,
+        durationLabel: durationSummaryLabel,
+        durationHours,
+        vehicleLabel,
         hourlyRate: space.hourlyRate,
         estimatedTotal: totalPayable,
       });
 
       setIsProcessingPayment(false);
       navigate(DRIVER_ROUTES.BOOKINGS);
-    } catch (err: any) {
-      setPaymentError(err?.message || 'Payment processing failed.');
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : 'Payment preview processing failed.';
+      setPaymentError(message);
       setIsProcessingPayment(false);
     }
   };
@@ -190,21 +297,29 @@ export function PaymentSelectionPage() {
     <Container maxWidth="lg" className="space-y-6 py-6 sm:py-8">
       <header className="space-y-1">
         <div className="flex flex-wrap items-center gap-2">
-          <Badge variant="success">SPOTZA Secure Checkout</Badge>
+          <Badge variant="warning" showIcon={false}>
+            Checkout UI Preview
+          </Badge>
           <Badge variant="info" showIcon={false}>
-            {isLiveBackend ? 'Live Supabase Gateway Ready' : 'Test Mode Active'}
+            Payment Gateway Not Connected
           </Badge>
         </div>
         <h1 className="text-2xl font-extrabold tracking-tight text-[var(--spotza-deep-forest)] sm:text-3xl">
           Choose Your Mode of Payment
         </h1>
         <p className="text-xs text-[var(--spotza-text-secondary)] sm:text-sm">
-          Select how you would like to complete your reservation for {space.name}.
+          Preview payment selection for {space.name}. No real charge or live
+          gateway transaction is executed.
         </p>
       </header>
 
+      <Alert variant="warning" title="Demo Checkout Preview Only">
+        Confirming below records a local frontend booking preview entry in{' '}
+        <strong>My Bookings</strong>. Live payment gateway processing is out of
+        scope until backend migrations and payment webhooks are connected.
+      </Alert>
+
       <div className="grid gap-6 lg:grid-cols-12 lg:items-start">
-        {/* Payment Methods Selection */}
         <div className="space-y-4 lg:col-span-7">
           <Card
             header={
@@ -222,6 +337,7 @@ export function PaymentSelectionPage() {
                   <button
                     key={option.id}
                     type="button"
+                    aria-pressed={isSelected}
                     onClick={() => {
                       setSelectedMethod(option.id);
                       setPaymentError(null);
@@ -242,10 +358,10 @@ export function PaymentSelectionPage() {
                           : 'bg-[var(--spotza-warm-white)] text-[var(--spotza-text-secondary)]'
                       )}
                     >
-                      <IconComponent className="h-5 w-5" />
+                      <IconComponent className="h-5 w-5" aria-hidden="true" />
                     </div>
 
-                    <div className="flex-1 min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
                         <p className="text-sm font-bold text-[var(--spotza-deep-forest)]">
                           {option.title}
@@ -262,17 +378,20 @@ export function PaymentSelectionPage() {
                       </p>
 
                       {isSelected && option.id === 'upi' && (
-                        <div className="mt-3 space-y-1.5" onClick={(e) => e.stopPropagation()}>
+                        <div
+                          className="mt-3 space-y-1.5"
+                          onClick={(e) => e.stopPropagation()}
+                        >
                           <label
                             htmlFor="upi-id-input"
                             className="block text-[11px] font-bold text-[var(--spotza-deep-forest)]"
                           >
-                            Enter UPI ID / VPA
+                            Enter Sample UPI ID / VPA
                           </label>
                           <input
                             id="upi-id-input"
                             type="text"
-                            placeholder="e.g. 9876543210@paytm or username@oksbi"
+                            placeholder="e.g. driver@okaxis"
                             value={upiIdInput}
                             onChange={(e) => setUpiIdInput(e.target.value)}
                             className="w-full rounded-xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-white)] px-3 py-2 text-xs font-medium text-[var(--spotza-text-primary)] focus:border-[var(--spotza-emerald)] focus:outline-none"
@@ -293,19 +412,22 @@ export function PaymentSelectionPage() {
           )}
 
           <div className="flex items-center gap-2 text-xs text-[var(--spotza-text-secondary)]">
-            <Lock className="h-4 w-4 text-[var(--spotza-emerald)]" />
+            <Lock
+              className="h-4 w-4 shrink-0 text-[var(--spotza-emerald)]"
+              aria-hidden="true"
+            />
             <span>
-              256-bit SSL encrypted transaction. Verified by SPOTZA secure payment gateway architecture.
+              Checkout architecture preview — live payment tokens and charges
+              remain disabled until gateway keys are configured on the server.
             </span>
           </div>
         </div>
 
-        {/* Booking & Price Summary Sidebar */}
-        <div className="lg:col-span-5 lg:sticky lg:top-24">
+        <div className="lg:sticky lg:top-24 lg:col-span-5">
           <Card
             header={
               <h2 className="text-base font-bold text-[var(--spotza-deep-forest)]">
-                Booking Summary
+                Booking Summary (Demo Estimate)
               </h2>
             }
           >
@@ -315,21 +437,32 @@ export function PaymentSelectionPage() {
                   {space.name}
                 </h3>
                 <p className="flex items-center gap-1.5 text-xs text-[var(--spotza-text-secondary)]">
-                  <MapPin className="h-3.5 w-3.5 text-[var(--spotza-emerald)]" />
+                  <MapPin
+                    className="h-3.5 w-3.5 shrink-0 text-[var(--spotza-emerald)]"
+                    aria-hidden="true"
+                  />
                   <span>{space.address}</span>
                 </p>
               </div>
 
-              <div className="rounded-xl bg-[var(--spotza-warm-white)] p-3 text-xs space-y-1.5">
-                <div className="flex justify-between text-[var(--spotza-text-secondary)]">
-                  <span>Date &amp; Arrival</span>
+              <div className="space-y-1.5 rounded-xl bg-[var(--spotza-warm-white)] p-3 text-xs">
+                <div className="flex justify-between gap-2 text-[var(--spotza-text-secondary)]">
+                  <span>Vehicle</span>
                   <span className="font-semibold text-[var(--spotza-text-primary)]">
-                    {searchCriteria.date} at {searchCriteria.arrivalTime}
+                    {vehicleLabel}
                   </span>
                 </div>
-                <div className="flex justify-between text-[var(--spotza-text-secondary)]">
+                <div className="flex justify-between gap-2 text-[var(--spotza-text-secondary)]">
+                  <span>Date &amp; Arrival</span>
+                  <span className="font-semibold text-[var(--spotza-text-primary)]">
+                    {entryDate} at {entryTime}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2 text-[var(--spotza-text-secondary)]">
                   <span>Duration</span>
-                  <span className="font-semibold text-[var(--spotza-text-primary)]">2 hours (Hourly)</span>
+                  <span className="font-semibold text-[var(--spotza-text-primary)]">
+                    {durationSummaryLabel}
+                  </span>
                 </div>
               </div>
 
@@ -337,41 +470,45 @@ export function PaymentSelectionPage() {
 
               <div className="space-y-2 text-xs">
                 <div className="flex justify-between text-[var(--spotza-text-secondary)]">
-                  <span>Parking Base (2 hrs)</span>
+                  <span>Parking Base ({priceEstimate.rateLabel})</span>
                   <span className="font-semibold tabular-nums text-[var(--spotza-text-primary)]">
-                    {formatCurrency(hourlyRate)}
+                    {formatCurrency(baseAmount)}
                   </span>
                 </div>
                 <div className="flex justify-between text-[var(--spotza-text-secondary)]">
-                  <span>Service Fee (8%)</span>
+                  <span>Estimated Platform Fee (8%)</span>
                   <span className="font-semibold tabular-nums text-[var(--spotza-text-primary)]">
                     {formatCurrency(serviceFee)}
                   </span>
                 </div>
                 <div className="flex justify-between text-[var(--spotza-text-secondary)]">
-                  <span>GST / Taxes (18%)</span>
+                  <span>Estimated GST / Taxes (18%)</span>
                   <span className="font-semibold tabular-nums text-[var(--spotza-text-primary)]">
                     {formatCurrency(taxAmount)}
                   </span>
                 </div>
                 <Divider spacing="sm" />
                 <div className="flex justify-between text-sm font-extrabold text-[var(--spotza-deep-forest)]">
-                  <span>Total Payable</span>
-                  <span className="tabular-nums">{formatCurrency(totalPayable)}</span>
+                  <span>Estimated Total</span>
+                  <span className="tabular-nums">
+                    {formatCurrency(totalPayable)}
+                  </span>
                 </div>
               </div>
 
-              <div className="pt-2 flex flex-col gap-2.5">
+              <div className="flex flex-col gap-2.5 pt-2">
                 <Button
                   variant="primary"
                   size="lg"
                   fullWidth
                   isLoading={isProcessingPayment}
-                  loadingText="Processing Secure Payment..."
+                  loadingText="Recording Preview..."
                   rightIcon={<ArrowRight className="h-4 w-4" />}
-                  onClick={handleConfirmPayment}
+                  onClick={() => void handleConfirmPayment()}
                 >
-                  {selectedMethod === 'cash' ? 'Confirm Cash Booking' : `Pay ${formatCurrency(totalPayable)} Now`}
+                  {selectedMethod === 'cash'
+                    ? 'Confirm Cash Booking Preview'
+                    : `Preview Checkout (${formatCurrency(totalPayable)})`}
                 </Button>
 
                 <Button

@@ -1,10 +1,6 @@
-import { useState } from 'react';
-import {
-  ArrowUpRight,
-  ShieldCheck,
-} from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import { ArrowUpRight, ShieldCheck } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { useAuth } from '@/src/app/AuthContext';
 import {
   Alert,
   Badge,
@@ -32,14 +28,14 @@ interface PayoutTransactionItem {
   destination: string;
   requestDate: string;
   completionDate?: string;
-  status: 'Successful' | 'Processing' | 'Requested' | 'Failed';
+  status: 'Sample Settled' | 'Preview Requested';
 }
 
 const INITIAL_ACCOUNTS: readonly PayoutAccountItem[] = [
   {
     id: 'acc-1',
     accountType: 'bank_account',
-    holderName: 'Nishikant Sharma',
+    holderName: 'Sample Host Account',
     maskedNumber: 'HDFC Bank •••• 4589',
     bankName: 'HDFC Bank',
     isDefault: true,
@@ -47,8 +43,8 @@ const INITIAL_ACCOUNTS: readonly PayoutAccountItem[] = [
   {
     id: 'acc-2',
     accountType: 'upi_id',
-    holderName: 'Nishikant Sharma',
-    maskedNumber: 'nishikant@okaxis',
+    holderName: 'Sample Host Account',
+    maskedNumber: 'samplehost@okaxis',
     isDefault: false,
   },
 ];
@@ -56,47 +52,54 @@ const INITIAL_ACCOUNTS: readonly PayoutAccountItem[] = [
 const INITIAL_PAYOUTS: readonly PayoutTransactionItem[] = [
   {
     id: 'pay-101',
-    referenceId: 'PO-2026-8941',
+    referenceId: 'PO-DEMO-8941',
     amount: 14200,
     destination: 'HDFC Bank •••• 4589',
     requestDate: '2026-12-10',
     completionDate: '2026-12-11',
-    status: 'Successful',
+    status: 'Sample Settled',
   },
   {
     id: 'pay-102',
-    referenceId: 'PO-2026-7720',
+    referenceId: 'PO-DEMO-7720',
     amount: 9850,
-    destination: 'nishikant@okaxis',
+    destination: 'samplehost@okaxis',
     requestDate: '2026-12-01',
     completionDate: '2026-12-02',
-    status: 'Successful',
+    status: 'Sample Settled',
   },
 ];
 
 export function OwnerEarningsPage() {
   const navigate = useNavigate();
-  const { isLiveBackend } = useAuth();
 
-  const [accounts, setAccounts] = useState<PayoutAccountItem[]>(() => [...INITIAL_ACCOUNTS]);
-  const [payouts, setPayouts] = useState<PayoutTransactionItem[]>(() => [...INITIAL_PAYOUTS]);
+  const [accounts, setAccounts] = useState<PayoutAccountItem[]>(() => [
+    ...INITIAL_ACCOUNTS,
+  ]);
+  const [payouts, setPayouts] = useState<PayoutTransactionItem[]>(() => [
+    ...INITIAL_PAYOUTS,
+  ]);
   const [isAddAccountModalOpen, setIsAddAccountModalOpen] = useState(false);
   const [isWithdrawModalOpen, setIsWithdrawModalOpen] = useState(false);
   const [newAccHolder, setNewAccHolder] = useState('');
   const [newAccNum, setNewAccNum] = useState('');
   const [withdrawAmount, setWithdrawAmount] = useState('8450');
+  const [modalError, setModalError] = useState<string | null>(null);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
 
-  // Financial summary totals
+  // Sample financial preview totals (INR)
   const netOwnerEarnings = 35328;
   const availableBalance = 8450;
   const pendingSettlement = 2300;
   const cashCollectedAtFacility = 1800;
   const cashCommissionDue = 144;
 
-  const handleAddAccount = (e: React.FormEvent) => {
+  const handleAddAccount = (e: FormEvent) => {
     e.preventDefault();
-    if (!newAccHolder.trim() || !newAccNum.trim()) return;
+    if (!newAccHolder.trim() || !newAccNum.trim()) {
+      setModalError('Enter both account holder name and a bank account or UPI ID.');
+      return;
+    }
 
     const created: PayoutAccountItem = {
       id: `acc-${Date.now()}`,
@@ -109,27 +112,44 @@ export function OwnerEarningsPage() {
     setAccounts((prev) => [...prev, created]);
     setNewAccHolder('');
     setNewAccNum('');
+    setModalError(null);
     setIsAddAccountModalOpen(false);
-    setFeedbackMessage('Payout destination account successfully verified and added.');
+    setFeedbackMessage(
+      'Preview payout destination added to local session state (not persisted to bank/database yet).'
+    );
   };
 
   const handleRequestWithdrawal = () => {
     const amt = Number(withdrawAmount);
-    if (!Number.isFinite(amt) || amt <= 0 || amt > availableBalance) return;
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setModalError('Enter a valid withdrawal amount greater than 0.');
+      return;
+    }
+    if (amt > availableBalance) {
+      setModalError(
+        `Withdrawal preview cannot exceed sample balance (${formatCurrency(availableBalance, 'INR')}).`
+      );
+      return;
+    }
 
     const defaultAcc = accounts.find((a) => a.isDefault) ?? accounts[0];
     const newPayout: PayoutTransactionItem = {
       id: `pay-${Date.now()}`,
-      referenceId: `PO-2026-${Math.floor(1000 + Math.random() * 9000)}`,
+      referenceId: `PO-DEMO-${Math.floor(1000 + Math.random() * 9000)}`,
       amount: amt,
-      destination: defaultAcc ? defaultAcc.maskedNumber : 'Default Bank Account',
+      destination: defaultAcc
+        ? defaultAcc.maskedNumber
+        : 'Default Bank Account',
       requestDate: new Date().toISOString().split('T')[0],
-      status: 'Processing',
+      status: 'Preview Requested',
     };
 
     setPayouts((prev) => [newPayout, ...prev]);
+    setModalError(null);
     setIsWithdrawModalOpen(false);
-    setFeedbackMessage(`Withdrawal request of ${formatCurrency(amt)} submitted to payout gateway.`);
+    setFeedbackMessage(
+      `Preview payout entry of ${formatCurrency(amt, 'INR')} recorded locally. Live bank payouts are not active yet.`
+    );
   };
 
   return (
@@ -138,15 +158,16 @@ export function OwnerEarningsPage() {
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="success">Parking Owner / Host</Badge>
-            <Badge variant="info" showIcon={false}>
-              {isLiveBackend ? 'Live Supabase Ledger' : 'Demo Mode Accounts'}
+            <Badge variant="warning" showIcon={false}>
+              Sample Ledger Preview
             </Badge>
           </div>
           <h1 className="text-2xl font-extrabold tracking-tight text-[var(--spotza-deep-forest)] sm:text-3xl">
             My Earnings &amp; Payouts
           </h1>
           <p className="text-xs text-[var(--spotza-text-secondary)] sm:text-sm">
-            Manage your gross revenue, SPOTZA commission deductions, verified bank payouts, and cash collections.
+            Preview your gross revenue, provisional commission estimates, payout
+            destinations, and cash collections.
           </p>
         </div>
 
@@ -155,9 +176,12 @@ export function OwnerEarningsPage() {
             variant="primary"
             size="sm"
             leftIcon={<ArrowUpRight className="h-4 w-4" />}
-            onClick={() => setIsWithdrawModalOpen(true)}
+            onClick={() => {
+              setModalError(null);
+              setIsWithdrawModalOpen(true);
+            }}
           >
-            Withdraw Earnings
+            Preview Withdrawal
           </Button>
           <Button
             variant="outline"
@@ -169,64 +193,87 @@ export function OwnerEarningsPage() {
         </div>
       </header>
 
+      <Alert variant="info" title="Sample Financial Data (Frontend Preview)">
+        Balances, payout accounts, and settlement rows shown below are sample
+        placeholder figures for UI inspection. Live payout gateways and
+        PostgreSQL ledger tables are not active yet.
+      </Alert>
+
       {feedbackMessage && (
-        <Alert variant="success" title="Financial Action Completed">
+        <Alert variant="info" title="Preview Action Recorded">
           {feedbackMessage}
         </Alert>
       )}
 
-      {/* A. Earnings Overview Cards */}
       <section aria-label="Earnings overview" className="space-y-4">
         <h2 className="text-lg font-bold text-[var(--spotza-deep-forest)]">
-          Earnings &amp; Settlement Overview
+          Earnings &amp; Settlement Overview (Sample INR)
         </h2>
 
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <Card padding="md" className="border-[var(--spotza-emerald)]/30">
-            <p className="text-xs font-bold text-[var(--spotza-text-secondary)]">Available Payout Balance</p>
-            <p className="mt-1 text-2xl font-extrabold text-[var(--spotza-deep-forest)]">
-              {formatCurrency(availableBalance)}
+            <p className="text-xs font-bold text-[var(--spotza-text-secondary)]">
+              Available Payout Balance (Demo)
             </p>
-            <p className="mt-0.5 text-[11px] text-[var(--spotza-secondary-green)]">Ready for instant withdrawal</p>
+            <p className="mt-1 text-2xl font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
+              {formatCurrency(availableBalance, 'INR')}
+            </p>
+            <p className="mt-0.5 text-[11px] text-[var(--spotza-secondary-green)]">
+              Sample settled preview
+            </p>
           </Card>
 
           <Card padding="md" className="border-[var(--spotza-border-subtle)]">
-            <p className="text-xs font-bold text-[var(--spotza-text-secondary)]">Net Owner Earnings</p>
-            <p className="mt-1 text-2xl font-extrabold text-[var(--spotza-deep-forest)]">
-              {formatCurrency(netOwnerEarnings)}
+            <p className="text-xs font-bold text-[var(--spotza-text-secondary)]">
+              Net Owner Earnings (Demo)
             </p>
-            <p className="mt-0.5 text-[11px] text-[var(--spotza-text-secondary)]">After 8% SPOTZA commission</p>
+            <p className="mt-1 text-2xl font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
+              {formatCurrency(netOwnerEarnings, 'INR')}
+            </p>
+            <p className="mt-0.5 text-[11px] text-[var(--spotza-text-secondary)]">
+              Provisional 8% platform fee sample
+            </p>
           </Card>
 
           <Card padding="md" className="border-[var(--spotza-border-subtle)]">
-            <p className="text-xs font-bold text-[var(--spotza-text-secondary)]">Pending Settlements</p>
-            <p className="mt-1 text-2xl font-extrabold text-[var(--spotza-deep-forest)]">
-              {formatCurrency(pendingSettlement)}
+            <p className="text-xs font-bold text-[var(--spotza-text-secondary)]">
+              Pending Settlements (Demo)
             </p>
-            <p className="mt-0.5 text-[11px] text-[var(--spotza-text-secondary)]">Clearing in 24-48 hours</p>
+            <p className="mt-1 text-2xl font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
+              {formatCurrency(pendingSettlement, 'INR')}
+            </p>
+            <p className="mt-0.5 text-[11px] text-[var(--spotza-text-secondary)]">
+              Estimated 24–48h clearing window
+            </p>
           </Card>
 
           <Card padding="md" className="border-[var(--spotza-border-subtle)]">
-            <p className="text-xs font-bold text-[var(--spotza-text-secondary)]">Cash Collected at Facility</p>
-            <p className="mt-1 text-2xl font-extrabold text-[var(--spotza-deep-forest)]">
-              {formatCurrency(cashCollectedAtFacility)}
+            <p className="text-xs font-bold text-[var(--spotza-text-secondary)]">
+              Cash Collected at Facility (Demo)
             </p>
-            <p className="mt-0.5 text-[11px] text-[var(--spotza-secondary-green)]">Commission due: {formatCurrency(cashCommissionDue)}</p>
+            <p className="mt-1 text-2xl font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
+              {formatCurrency(cashCollectedAtFacility, 'INR')}
+            </p>
+            <p className="mt-0.5 text-[11px] text-[var(--spotza-secondary-green)]">
+              Provisional fee note: {formatCurrency(cashCommissionDue, 'INR')}
+            </p>
           </Card>
         </div>
       </section>
 
-      {/* B. Payout Account Management */}
       <section aria-label="Payout accounts" className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-lg font-bold text-[var(--spotza-deep-forest)]">
-            Verified Payout Destinations
+            Payout Destinations (Preview)
           </h2>
           <Button
             variant="outline"
             size="sm"
             leftIcon={<ArrowUpRight className="h-4 w-4" />}
-            onClick={() => setIsAddAccountModalOpen(true)}
+            onClick={() => {
+              setModalError(null);
+              setIsAddAccountModalOpen(true);
+            }}
           >
             Add Bank / UPI Account
           </Button>
@@ -234,12 +281,21 @@ export function OwnerEarningsPage() {
 
         <div className="grid gap-4 sm:grid-cols-2">
           {accounts.map((acc) => (
-            <Card key={acc.id} padding="md" className="border-[var(--spotza-border-subtle)]">
+            <Card
+              key={acc.id}
+              padding="md"
+              className="border-[var(--spotza-border-subtle)]"
+            >
               <div className="flex items-start justify-between gap-3">
                 <div className="space-y-1">
                   <div className="flex items-center gap-2">
-                    <Badge variant={acc.isDefault ? 'success' : 'default'} showIcon={false}>
-                      {acc.isDefault ? 'Default Payout Account' : 'Verified Account'}
+                    <Badge
+                      variant={acc.isDefault ? 'success' : 'default'}
+                      showIcon={false}
+                    >
+                      {acc.isDefault
+                        ? 'Default Preview Account'
+                        : 'Sample Account'}
                     </Badge>
                     <Badge variant="info" showIcon={false}>
                       {acc.accountType === 'bank_account' ? 'Bank' : 'UPI'}
@@ -252,17 +308,16 @@ export function OwnerEarningsPage() {
                     {acc.maskedNumber}
                   </p>
                 </div>
-                <ShieldCheck className="h-5 w-5 text-[var(--spotza-emerald)] shrink-0" />
+                <ShieldCheck className="h-5 w-5 shrink-0 text-[var(--spotza-emerald)]" />
               </div>
             </Card>
           ))}
         </div>
       </section>
 
-      {/* D. Payout History */}
       <section aria-label="Payout history" className="space-y-4">
         <h2 className="text-lg font-bold text-[var(--spotza-deep-forest)]">
-          Payout Transaction Ledger
+          Payout Transaction Ledger (Sample Data)
         </h2>
 
         <Card padding="none">
@@ -279,7 +334,10 @@ export function OwnerEarningsPage() {
               </thead>
               <tbody className="divide-y divide-[var(--spotza-border-subtle)]">
                 {payouts.map((p) => (
-                  <tr key={p.id} className="hover:bg-[var(--spotza-warm-white)]/50">
+                  <tr
+                    key={p.id}
+                    className="hover:bg-[var(--spotza-warm-white)]/50"
+                  >
                     <td className="px-6 py-4 font-mono font-bold text-[var(--spotza-deep-forest)]">
                       {p.referenceId}
                     </td>
@@ -290,11 +348,13 @@ export function OwnerEarningsPage() {
                       {p.requestDate}
                     </td>
                     <td className="px-6 py-4 font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
-                      {formatCurrency(p.amount)}
+                      {formatCurrency(p.amount, 'INR')}
                     </td>
                     <td className="px-6 py-4">
                       <Badge
-                        variant={p.status === 'Successful' ? 'success' : p.status === 'Processing' ? 'warning' : 'default'}
+                        variant={
+                          p.status === 'Sample Settled' ? 'success' : 'warning'
+                        }
                         showIcon={false}
                       >
                         {p.status}
@@ -308,36 +368,66 @@ export function OwnerEarningsPage() {
         </Card>
       </section>
 
-      {/* Add Account Modal */}
       <Modal
         isOpen={isAddAccountModalOpen}
         onClose={() => setIsAddAccountModalOpen(false)}
-        title="Add Payout Account"
-        description="Connect a verified bank account or UPI VPA for automated earnings settlements."
+        title="Add Payout Account (Preview)"
+        description="Add a sample bank account or UPI VPA in local preview state."
         footer={
-          <Button variant="primary" size="sm" onClick={handleAddAccount}>
-            Verify &amp; Save Account
-          </Button>
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setIsAddAccountModalOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="add-payout-account-form"
+              variant="primary"
+              size="sm"
+            >
+              Save Preview Account
+            </Button>
+          </>
         }
       >
-        <form onSubmit={handleAddAccount} className="space-y-4">
+        <form
+          id="add-payout-account-form"
+          onSubmit={handleAddAccount}
+          className="space-y-4"
+        >
+          {modalError && (
+            <Alert variant="error" title="Validation Error">
+              {modalError}
+            </Alert>
+          )}
           <div className="space-y-1.5">
-            <label className="block text-xs font-bold text-[var(--spotza-deep-forest)]">
+            <label
+              htmlFor="owner-payout-holder"
+              className="block text-xs font-bold text-[var(--spotza-deep-forest)]"
+            >
               Account Holder Full Name
             </label>
             <input
+              id="owner-payout-holder"
               type="text"
-              placeholder="e.g. Nishikant Sharma"
+              placeholder="e.g. Alex Mercer"
               value={newAccHolder}
               onChange={(e) => setNewAccHolder(e.target.value)}
               className="w-full rounded-xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-white)] px-3 py-2 text-xs font-medium text-[var(--spotza-text-primary)] focus:border-[var(--spotza-emerald)] focus:outline-none"
             />
           </div>
           <div className="space-y-1.5">
-            <label className="block text-xs font-bold text-[var(--spotza-deep-forest)]">
+            <label
+              htmlFor="owner-payout-number"
+              className="block text-xs font-bold text-[var(--spotza-deep-forest)]"
+            >
               Bank Account Number or UPI ID
             </label>
             <input
+              id="owner-payout-number"
               type="text"
               placeholder="e.g. 123456789012 or user@okhdfcbank"
               value={newAccNum}
@@ -348,25 +438,47 @@ export function OwnerEarningsPage() {
         </form>
       </Modal>
 
-      {/* Withdraw Modal */}
       <Modal
         isOpen={isWithdrawModalOpen}
         onClose={() => setIsWithdrawModalOpen(false)}
-        title="Withdraw Available Earnings"
-        description={`Available settled balance: ${formatCurrency(availableBalance)}`}
+        title="Preview Earnings Withdrawal"
+        description={`Sample balance: ${formatCurrency(availableBalance, 'INR')}`}
         footer={
-          <Button variant="primary" size="sm" onClick={handleRequestWithdrawal}>
-            Confirm Withdrawal
-          </Button>
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setIsWithdrawModalOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={handleRequestWithdrawal}
+            >
+              Record Withdrawal Preview
+            </Button>
+          </>
         }
       >
         <div className="space-y-4">
+          {modalError && (
+            <Alert variant="error" title="Validation Error">
+              {modalError}
+            </Alert>
+          )}
           <div className="space-y-1.5">
-            <label className="block text-xs font-bold text-[var(--spotza-deep-forest)]">
+            <label
+              htmlFor="owner-withdraw-amount"
+              className="block text-xs font-bold text-[var(--spotza-deep-forest)]"
+            >
               Withdrawal Amount (INR)
             </label>
             <input
+              id="owner-withdraw-amount"
               type="number"
+              min={1}
               max={availableBalance}
               value={withdrawAmount}
               onChange={(e) => setWithdrawAmount(e.target.value)}
@@ -374,7 +486,8 @@ export function OwnerEarningsPage() {
             />
           </div>
           <p className="text-xs text-[var(--spotza-text-secondary)]">
-            Funds will be transferred to your default verified account ({accounts[0]?.maskedNumber}) within 24 hours.
+            Simulates recording a settlement request to (
+            {accounts[0]?.maskedNumber}) in local state only.
           </p>
         </div>
       </Modal>

@@ -2,7 +2,7 @@ import { ShieldAlert } from 'lucide-react';
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/src/app/AuthContext';
 import { Alert, Button, Card, Container, LoadingState } from '@/src/components';
-import { AUTH_ROUTES } from '@/src/constants/routes';
+import { AUTH_ROUTES, PUBLIC_ROUTES } from '@/src/constants/routes';
 import type { UserRole } from '@/src/types/account';
 import type { RouteAccessLevel, UserRoleNamespace } from '@/src/types/routing';
 
@@ -60,18 +60,27 @@ export function RouteGuard({
               This area requires the <strong>{requiredRole}</strong> role,
               which can only be granted by an authorized administrator.
             </Alert>
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <span className="inline-flex items-center gap-1.5 text-xs text-[var(--spotza-text-secondary)]">
                 <ShieldAlert className="h-4 w-4 text-[var(--spotza-emerald)]" />
                 Enforced by PostgreSQL RLS
               </span>
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => navigate(AUTH_ROUTES.ROLE_SELECTION)}
-              >
-                Return to Role Selection
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => navigate(PUBLIC_ROUTES.HOME)}
+                >
+                  Return Home
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => navigate(AUTH_ROUTES.ROLE_SELECTION)}
+                >
+                  Return to Role Selection
+                </Button>
+              </div>
             </div>
           </div>
         </Card>

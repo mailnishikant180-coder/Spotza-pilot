@@ -385,7 +385,7 @@ export function AuthEntryPlaceholderPage() {
             title="Demo Mode — Supabase Auth Not Configured"
           >
             Configure <code>VITE_SUPABASE_URL</code> and{' '}
-            <code>VITE_SUPABASE_ANON_KEY</code> to enable real registration,
+            <code>VITE_SUPABASE_PUBLISHABLE_KEY</code> to enable real registration,
             login, email verification, and SMS OTP. SPOTZA does not simulate
             OTP or fake authentication.
           </Alert>

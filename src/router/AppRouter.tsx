@@ -2,16 +2,15 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { useAuth } from '@/src/app/AuthContext';
 import { LoadingState } from '@/src/components';
 import {
-  ADMIN_ROUTES,
   AUTH_ROUTES,
-  BUSINESS_ROUTES,
   DEV_ROUTES,
-  OWNER_ROUTES,
+  NOTIFICATION_ROUTES,
   PUBLIC_ROUTES,
   ROUTE_NAMESPACES,
 } from '@/src/constants/routes';
 import { AdminDashboard } from '@/src/pages/admin/AdminDashboard';
 import { AdminFeatureSettingsPage } from '@/src/pages/admin/AdminFeatureSettingsPage';
+import { AdminLayout } from '@/src/pages/admin/AdminLayout';
 import { BusinessDashboard } from '@/src/pages/business-partner/BusinessDashboard';
 import { BusinessEarningsPage } from '@/src/pages/business-partner/BusinessEarningsPage';
 import { BusinessLayout } from '@/src/pages/business-partner/BusinessLayout';
@@ -41,12 +40,13 @@ import { FindParkingPage } from '@/src/pages/public/FindParkingPage';
 import { HomePage } from '@/src/pages/public/HomePage';
 import { HowItWorksPage } from '@/src/pages/public/HowItWorksPage';
 import { ListYourSpacePage } from '@/src/pages/public/ListYourSpacePage';
+import { NotFoundPage } from '@/src/pages/public/NotFoundPage';
+import { NotificationsCenterPage } from '@/src/pages/public/NotificationsCenterPage';
+import { NotificationSettingsPage } from '@/src/pages/public/NotificationSettingsPage';
 import { PrivacyPolicyPage } from '@/src/pages/public/PrivacyPolicyPage';
 import { PublicLayout } from '@/src/pages/public/PublicLayout';
 import { RoleSelectionPage } from '@/src/pages/public/RoleSelectionPage';
 import { TermsPage } from '@/src/pages/public/TermsPage';
-import { NotificationsCenterPage } from '@/src/pages/public/NotificationsCenterPage';
-import { NotificationSettingsPage } from '@/src/pages/public/NotificationSettingsPage';
 import { RouteGuard } from './RouteGuard';
 
 function AuthenticatedRoleSelectionRoute() {
@@ -72,7 +72,7 @@ function AuthenticatedRoleSelectionRoute() {
 /**
  * Modular application router.
  * Coexists public marketing pages (Structure 05) with Driver, Individual Owner,
- * Business Partner, Admin, and Supabase Auth-backed account flows.
+ * Business Partner, Admin, Notifications, and Supabase Auth-backed account flows.
  */
 export function AppRouter() {
   return (
@@ -125,8 +125,14 @@ export function AppRouter() {
         {/* Protected Account Profile Management & Notifications */}
         <Route element={<RouteGuard accessLevel="protected" namespace="public" />}>
           <Route path={AUTH_ROUTES.ACCOUNT} element={<AccountProfilePage />} />
-          <Route path="/notifications" element={<NotificationsCenterPage />} />
-          <Route path="/notifications/settings" element={<NotificationSettingsPage />} />
+          <Route
+            path={NOTIFICATION_ROUTES.INBOX}
+            element={<NotificationsCenterPage />}
+          />
+          <Route
+            path={NOTIFICATION_ROUTES.SETTINGS}
+            element={<NotificationSettingsPage />}
+          />
         </Route>
 
         {/* Driver Interface Namespace (Structure 03) */}
@@ -141,10 +147,7 @@ export function AppRouter() {
             <Route path="saved" element={<SavedParking />} />
             <Route path="vehicles" element={<VehicleManagement />} />
             <Route path="profile" element={<DriverProfile />} />
-            <Route
-              path="*"
-              element={<Navigate to={ROUTE_NAMESPACES.DRIVER} replace />}
-            />
+            <Route path="*" element={<NotFoundPage />} />
           </Route>
         </Route>
 
@@ -161,10 +164,7 @@ export function AppRouter() {
             <Route index element={<OwnerDashboard />} />
             <Route path="profile" element={<OwnerProfile />} />
             <Route path="earnings" element={<OwnerEarningsPage />} />
-            <Route
-              path="*"
-              element={<Navigate to={OWNER_ROUTES.DASHBOARD} replace />}
-            />
+            <Route path="*" element={<NotFoundPage />} />
           </Route>
         </Route>
 
@@ -181,10 +181,7 @@ export function AppRouter() {
             <Route index element={<BusinessDashboard />} />
             <Route path="profile" element={<BusinessProfile />} />
             <Route path="earnings" element={<BusinessEarningsPage />} />
-            <Route
-              path="*"
-              element={<Navigate to={BUSINESS_ROUTES.DASHBOARD} replace />}
-            />
+            <Route path="*" element={<NotFoundPage />} />
           </Route>
           <Route
             path={ROUTE_NAMESPACES.BUSINESS_ALIAS}
@@ -193,10 +190,7 @@ export function AppRouter() {
             <Route index element={<BusinessDashboard />} />
             <Route path="profile" element={<BusinessProfile />} />
             <Route path="earnings" element={<BusinessEarningsPage />} />
-            <Route
-              path="*"
-              element={<Navigate to={BUSINESS_ROUTES.ALIAS_DASHBOARD} replace />}
-            />
+            <Route path="*" element={<NotFoundPage />} />
           </Route>
         </Route>
 
@@ -210,16 +204,15 @@ export function AppRouter() {
             />
           }
         >
-          <Route path={ROUTE_NAMESPACES.ADMIN} element={<AdminDashboard />} />
-          <Route path={ADMIN_ROUTES.FEATURES} element={<AdminFeatureSettingsPage />} />
-          <Route
-            path={`${ROUTE_NAMESPACES.ADMIN}/*`}
-            element={<Navigate to={ROUTE_NAMESPACES.ADMIN} replace />}
-          />
+          <Route path={ROUTE_NAMESPACES.ADMIN} element={<AdminLayout />}>
+            <Route index element={<AdminDashboard />} />
+            <Route path="features" element={<AdminFeatureSettingsPage />} />
+            <Route path="*" element={<NotFoundPage />} />
+          </Route>
         </Route>
 
-        {/* Safe fallback to public home */}
-        <Route path="*" element={<Navigate to={PUBLIC_ROUTES.HOME} replace />} />
+        {/* 404 Not Found fallback */}
+        <Route path="*" element={<NotFoundPage />} />
       </Routes>
     </BrowserRouter>
   );

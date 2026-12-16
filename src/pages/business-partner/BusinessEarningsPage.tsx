@@ -1,10 +1,6 @@
 import { useState } from 'react';
-import {
-  ArrowUpRight,
-  ShieldCheck,
-} from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
-import { useAuth } from '@/src/app/AuthContext';
+import { ArrowUpRight, ShieldCheck } from 'lucide-react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Alert,
   Badge,
@@ -28,7 +24,7 @@ const BUSINESS_ACCOUNTS: readonly BusinessPayoutAccount[] = [
   {
     id: 'b-acc-1',
     accountType: 'bank_account',
-    holderName: 'SPOTZA Metro Parkings Pvt Ltd',
+    holderName: 'Sample Commercial Parking Partner',
     maskedNumber: 'ICICI Bank •••• 9920',
     isDefault: true,
   },
@@ -36,11 +32,17 @@ const BUSINESS_ACCOUNTS: readonly BusinessPayoutAccount[] = [
 
 export function BusinessEarningsPage() {
   const navigate = useNavigate();
-  const { isLiveBackend } = useAuth();
+  const { pathname } = useLocation();
+  const dashboardRoute = pathname.startsWith(BUSINESS_ROUTES.ALIAS_DASHBOARD)
+    ? BUSINESS_ROUTES.ALIAS_DASHBOARD
+    : BUSINESS_ROUTES.DASHBOARD;
 
-  const [accounts] = useState<BusinessPayoutAccount[]>(() => [...BUSINESS_ACCOUNTS]);
+  const [accounts] = useState<BusinessPayoutAccount[]>(() => [
+    ...BUSINESS_ACCOUNTS,
+  ]);
   const [isWithdrawModalOpen, setIsWithdrawModalOpen] = useState(false);
   const [withdrawAmount, setWithdrawAmount] = useState('24500');
+  const [modalError, setModalError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const totalGmv = 142000;
@@ -51,9 +53,21 @@ export function BusinessEarningsPage() {
 
   const handleWithdraw = () => {
     const amt = Number(withdrawAmount);
-    if (!Number.isFinite(amt) || amt <= 0 || amt > availableBalance) return;
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setModalError('Enter a valid withdrawal amount greater than 0.');
+      return;
+    }
+    if (amt > availableBalance) {
+      setModalError(
+        `Preview payout cannot exceed sample available balance (${formatCurrency(availableBalance, 'INR')}).`
+      );
+      return;
+    }
+    setModalError(null);
     setIsWithdrawModalOpen(false);
-    setFeedback(`Business payout request of ${formatCurrency(amt)} sent to ${accounts[0]?.maskedNumber}.`);
+    setFeedback(
+      `Preview payout request of ${formatCurrency(amt, 'INR')} recorded locally for ${accounts[0]?.maskedNumber}. Live bank transfers are not active yet.`
+    );
   };
 
   return (
@@ -62,15 +76,16 @@ export function BusinessEarningsPage() {
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="success">Business Partner Portfolio</Badge>
-            <Badge variant="info" showIcon={false}>
-              {isLiveBackend ? 'Live Commercial Ledger' : 'Demo Commercial Accounts'}
+            <Badge variant="warning" showIcon={false}>
+              Sample Ledger Preview
             </Badge>
           </div>
           <h1 className="text-2xl font-extrabold tracking-tight text-[var(--spotza-deep-forest)] sm:text-3xl">
             Business Earnings &amp; Multi-Property Payouts
           </h1>
           <p className="text-xs text-[var(--spotza-text-secondary)] sm:text-sm">
-            Consolidated revenue across all registered commercial parking assets in Delhi NCR.
+            Consolidated sample revenue overview across commercial parking
+            assets.
           </p>
         </div>
 
@@ -79,74 +94,104 @@ export function BusinessEarningsPage() {
             variant="primary"
             size="sm"
             leftIcon={<ArrowUpRight className="h-4 w-4" />}
-            onClick={() => setIsWithdrawModalOpen(true)}
+            onClick={() => {
+              setModalError(null);
+              setIsWithdrawModalOpen(true);
+            }}
           >
-            Withdraw Commercial Balance
+            Preview Corporate Withdrawal
           </Button>
           <Button
             variant="outline"
             size="sm"
-            onClick={() => navigate(BUSINESS_ROUTES.DASHBOARD)}
+            onClick={() => navigate(dashboardRoute)}
           >
             Back to Business Dashboard
           </Button>
         </div>
       </header>
 
+      <Alert variant="info" title="Sample Financial Data (Frontend Preview)">
+        Commercial GMV, provisional commission estimates, and corporate payout
+        balances below are placeholder figures for UI review until database
+        migrations and settlement webhooks are connected.
+      </Alert>
+
       {feedback && (
-        <Alert variant="success" title="Commercial Payout Triggered">
+        <Alert variant="info" title="Preview Payout Action Recorded">
           {feedback}
         </Alert>
       )}
 
-      {/* Portfolio Overview */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Card padding="md" className="border-[var(--spotza-emerald)]/30">
-          <p className="text-xs font-bold text-[var(--spotza-text-secondary)]">Available Commercial Balance</p>
-          <p className="mt-1 text-2xl font-extrabold text-[var(--spotza-deep-forest)]">
-            {formatCurrency(availableBalance)}
+          <p className="text-xs font-bold text-[var(--spotza-text-secondary)]">
+            Available Commercial Balance (Demo)
           </p>
-          <p className="mt-0.5 text-[11px] text-[var(--spotza-secondary-green)]">Ready for instant settlement</p>
+          <p className="mt-1 text-2xl font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
+            {formatCurrency(availableBalance, 'INR')}
+          </p>
+          <p className="mt-0.5 text-[11px] text-[var(--spotza-secondary-green)]">
+            Sample settled preview
+          </p>
         </Card>
 
         <Card padding="md">
-          <p className="text-xs font-bold text-[var(--spotza-text-secondary)]">Consolidated Net Earnings</p>
-          <p className="mt-1 text-2xl font-extrabold text-[var(--spotza-deep-forest)]">
-            {formatCurrency(netEarnings)}
+          <p className="text-xs font-bold text-[var(--spotza-text-secondary)]">
+            Consolidated Net Earnings (Demo)
           </p>
-          <p className="mt-0.5 text-[11px] text-[var(--spotza-text-secondary)]">Across 4 commercial hubs</p>
+          <p className="mt-1 text-2xl font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
+            {formatCurrency(netEarnings, 'INR')}
+          </p>
+          <p className="mt-0.5 text-[11px] text-[var(--spotza-text-secondary)]">
+            Across 4 sample commercial hubs
+          </p>
         </Card>
 
         <Card padding="md">
-          <p className="text-xs font-bold text-[var(--spotza-text-secondary)]">Pending Settlements</p>
-          <p className="mt-1 text-2xl font-extrabold text-[var(--spotza-deep-forest)]">
-            {formatCurrency(pendingSettlement)}
+          <p className="text-xs font-bold text-[var(--spotza-text-secondary)]">
+            Pending Settlements (Demo)
           </p>
-          <p className="mt-0.5 text-[11px] text-[var(--spotza-text-secondary)]">Clearing via NEFT / RTGS</p>
+          <p className="mt-1 text-2xl font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
+            {formatCurrency(pendingSettlement, 'INR')}
+          </p>
+          <p className="mt-0.5 text-[11px] text-[var(--spotza-text-secondary)]">
+            Sample clearing window
+          </p>
         </Card>
 
         <Card padding="md">
-          <p className="text-xs font-bold text-[var(--spotza-text-secondary)]">Total Gross GMV</p>
-          <p className="mt-1 text-2xl font-extrabold text-[var(--spotza-deep-forest)]">
-            {formatCurrency(totalGmv)}
+          <p className="text-xs font-bold text-[var(--spotza-text-secondary)]">
+            Total Gross GMV (Demo)
           </p>
-          <p className="mt-0.5 text-[11px] text-[var(--spotza-secondary-green)]">Commission deducted: {formatCurrency(commissionDeducted)}</p>
+          <p className="mt-1 text-2xl font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
+            {formatCurrency(totalGmv, 'INR')}
+          </p>
+          <p className="mt-0.5 text-[11px] text-[var(--spotza-secondary-green)]">
+            Provisional fee sample:{' '}
+            {formatCurrency(commissionDeducted, 'INR')}
+          </p>
         </Card>
       </div>
 
-      {/* Verified Corporate Payout Account */}
       <section className="space-y-4">
         <h2 className="text-lg font-bold text-[var(--spotza-deep-forest)]">
-          Corporate Bank Account
+          Corporate Bank Account (Sample)
         </h2>
         <div className="grid gap-4 sm:grid-cols-2">
           {accounts.map((acc) => (
             <Card key={acc.id} padding="md">
               <div className="flex items-start justify-between">
                 <div>
-                  <Badge variant="success" showIcon={false}>Corporate Verified</Badge>
-                  <p className="mt-2 text-base font-bold text-[var(--spotza-deep-forest)]">{acc.holderName}</p>
-                  <p className="font-mono text-xs text-[var(--spotza-text-secondary)]">{acc.maskedNumber}</p>
+                  <Badge variant="success" showIcon={false}>
+                    Sample Corporate Account
+                  </Badge>
+                  <p className="mt-2 text-base font-bold text-[var(--spotza-deep-forest)]">
+                    {acc.holderName}
+                  </p>
+                  <p className="font-mono text-xs text-[var(--spotza-text-secondary)]">
+                    {acc.maskedNumber}
+                  </p>
                 </div>
                 <ShieldCheck className="h-5 w-5 text-[var(--spotza-emerald)]" />
               </div>
@@ -155,25 +200,43 @@ export function BusinessEarningsPage() {
         </div>
       </section>
 
-      {/* Withdrawal Modal */}
       <Modal
         isOpen={isWithdrawModalOpen}
         onClose={() => setIsWithdrawModalOpen(false)}
-        title="Withdraw Commercial Balance"
-        description={`Available balance: ${formatCurrency(availableBalance)}`}
+        title="Preview Corporate Withdrawal"
+        description={`Sample balance: ${formatCurrency(availableBalance, 'INR')}`}
         footer={
-          <Button variant="primary" size="sm" onClick={handleWithdraw}>
-            Initiate Corporate Transfer
-          </Button>
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setIsWithdrawModalOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button variant="primary" size="sm" onClick={handleWithdraw}>
+              Record Preview Transfer
+            </Button>
+          </>
         }
       >
         <div className="space-y-4">
+          {modalError && (
+            <Alert variant="error" title="Validation Error">
+              {modalError}
+            </Alert>
+          )}
           <div className="space-y-1.5">
-            <label className="block text-xs font-bold text-[var(--spotza-deep-forest)]">
+            <label
+              htmlFor="business-withdraw-amount"
+              className="block text-xs font-bold text-[var(--spotza-deep-forest)]"
+            >
               Withdrawal Amount (INR)
             </label>
             <input
+              id="business-withdraw-amount"
               type="number"
+              min={1}
               max={availableBalance}
               value={withdrawAmount}
               onChange={(e) => setWithdrawAmount(e.target.value)}
@@ -181,7 +244,8 @@ export function BusinessEarningsPage() {
             />
           </div>
           <p className="text-xs text-[var(--spotza-text-secondary)]">
-            Transferred directly to corporate account ({accounts[0]?.maskedNumber}).
+            Simulates recording a corporate payout request for (
+            {accounts[0]?.maskedNumber}) in local state only.
           </p>
         </div>
       </Modal>

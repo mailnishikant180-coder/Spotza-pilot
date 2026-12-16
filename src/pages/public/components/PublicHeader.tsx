@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeftRight, Menu, X } from 'lucide-react';
+import { ArrowLeftRight, Bell, Menu, X } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/src/app/AuthContext';
 import { RoleSwitcherModal } from '@/src/app/RoleSwitcherModal';
@@ -7,6 +7,7 @@ import { Button, Container, IconButton, Logo } from '@/src/components';
 import {
   AUTH_ROUTES,
   DRIVER_ROUTES,
+  NOTIFICATION_ROUTES,
   PUBLIC_ROUTES,
 } from '@/src/constants/routes';
 import { cn } from '@/src/utils/cn';
@@ -104,17 +105,26 @@ export function PublicHeader() {
 
           <div className="flex shrink-0 items-center gap-2.5">
             {isAuthenticated && (
-              <Button
-                variant="outline"
-                size="sm"
-                leftIcon={
-                  <ArrowLeftRight className="h-3.5 w-3.5 text-[var(--spotza-emerald)]" />
-                }
-                onClick={() => setIsRoleModalOpen(true)}
-                className="hidden sm:inline-flex"
-              >
-                Switch Role
-              </Button>
+              <>
+                <IconButton
+                  ariaLabel="Notifications Inbox"
+                  variant="ghost"
+                  size="sm"
+                  icon={<Bell className="h-4 w-4 text-[var(--spotza-deep-forest)]" />}
+                  onClick={() => navigate(NOTIFICATION_ROUTES.INBOX)}
+                />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  leftIcon={
+                    <ArrowLeftRight className="h-3.5 w-3.5 text-[var(--spotza-emerald)]" />
+                  }
+                  onClick={() => setIsRoleModalOpen(true)}
+                  className="hidden sm:inline-flex"
+                >
+                  Switch Role
+                </Button>
+              </>
             )}
 
             <Button

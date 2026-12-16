@@ -80,7 +80,7 @@ export function resolveConfiguredClient<T>():
       failure: failResult<T>(
         code,
         config.validationError ??
-          'Backend database is not configured. Configure VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.',
+          'Backend database is not configured. Configure VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY.',
         'unconfigured'
       ),
     };

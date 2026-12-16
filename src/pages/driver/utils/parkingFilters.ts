@@ -216,6 +216,16 @@ export function calculateEstimatedBookingPrice(
   };
 }
 
-export function formatCurrency(amount: number): string {
-  return `$${amount.toFixed(2)}`;
+export function formatCurrency(
+  amount: number,
+  currency: 'USD' | 'INR' = 'USD'
+): string {
+  const safeAmount = Number.isFinite(amount) ? amount : 0;
+  if (currency === 'INR') {
+    return `₹${safeAmount.toLocaleString('en-IN', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
+  }
+  return `$${safeAmount.toFixed(2)}`;
 }

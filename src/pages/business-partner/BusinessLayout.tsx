@@ -1,23 +1,46 @@
 import { useState } from 'react';
-import { ArrowLeftRight, Building2, User } from 'lucide-react';
+import { ArrowLeftRight, Bell, Building2, User, Wallet } from 'lucide-react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/src/app/AuthContext';
 import { RoleActivationGate } from '@/src/app/RoleActivationGate';
 import { RoleSwitcherModal } from '@/src/app/RoleSwitcherModal';
-import { Avatar, Badge, Button, Container, Logo } from '@/src/components';
-import { BUSINESS_ROUTES } from '@/src/constants/routes';
+import {
+  Avatar,
+  Badge,
+  Button,
+  Container,
+  IconButton,
+  Logo,
+} from '@/src/components';
+import {
+  BUSINESS_ROUTES,
+  NOTIFICATION_ROUTES,
+  ROUTE_NAMESPACES,
+} from '@/src/constants/routes';
 import { cn } from '@/src/utils/cn';
-
-const BUSINESS_NAV_ITEMS = [
-  { label: 'BusinessDashboard', path: BUSINESS_ROUTES.DASHBOARD, icon: Building2 },
-  { label: 'BusinessProfile', path: BUSINESS_ROUTES.PROFILE, icon: User },
-] as const;
 
 export function BusinessLayout() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const { customerProfile } = useAuth();
   const [isRoleModalOpen, setIsRoleModalOpen] = useState(false);
+
+  const isBusinessAlias = pathname.startsWith(ROUTE_NAMESPACES.BUSINESS_ALIAS);
+  const dashboardPath = isBusinessAlias
+    ? BUSINESS_ROUTES.ALIAS_DASHBOARD
+    : BUSINESS_ROUTES.DASHBOARD;
+  const earningsPath = isBusinessAlias
+    ? BUSINESS_ROUTES.ALIAS_EARNINGS
+    : BUSINESS_ROUTES.EARNINGS;
+  const profilePath = isBusinessAlias
+    ? BUSINESS_ROUTES.ALIAS_PROFILE
+    : BUSINESS_ROUTES.PROFILE;
+
+  const businessNavItems = [
+    { label: 'Dashboard', path: dashboardPath, icon: Building2 },
+    { label: 'Earnings', path: earningsPath, icon: Wallet },
+    { label: 'Profile', path: profilePath, icon: User },
+  ] as const;
 
   return (
     <div className="min-h-screen bg-[var(--spotza-warm-white)] text-[var(--spotza-text-primary)]">
@@ -29,7 +52,7 @@ export function BusinessLayout() {
           <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button"
-              onClick={() => navigate(BUSINESS_ROUTES.DASHBOARD)}
+              onClick={() => navigate(dashboardPath)}
               className="inline-flex items-center rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--spotza-emerald)]"
               aria-label="SPOTZA Business Partner Dashboard"
             >
@@ -44,7 +67,7 @@ export function BusinessLayout() {
             aria-label="Business partner navigation"
             className="hidden md:flex items-center gap-6"
           >
-            {BUSINESS_NAV_ITEMS.map((item) => {
+            {businessNavItems.map((item) => {
               const active = pathname === item.path;
               return (
                 <button
@@ -73,6 +96,13 @@ export function BusinessLayout() {
           </nav>
 
           <div className="flex shrink-0 items-center gap-2">
+            <IconButton
+              ariaLabel="Notifications Inbox"
+              variant="ghost"
+              size="sm"
+              icon={<Bell className="h-4 w-4 text-[var(--spotza-deep-forest)]" />}
+              onClick={() => navigate(NOTIFICATION_ROUTES.INBOX)}
+            />
             <Button
               variant="outline"
               size="sm"
@@ -85,7 +115,7 @@ export function BusinessLayout() {
             </Button>
             <button
               type="button"
-              onClick={() => navigate(BUSINESS_ROUTES.PROFILE)}
+              onClick={() => navigate(profilePath)}
               aria-label="Open Business Profile"
               className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--spotza-emerald)]"
             >
@@ -108,8 +138,8 @@ export function BusinessLayout() {
         aria-label="Business mobile navigation"
         className="fixed right-0 bottom-0 left-0 z-40 border-t border-[var(--spotza-border-subtle)] bg-[var(--spotza-white)]/95 backdrop-blur-md md:hidden"
       >
-        <div className="mx-auto grid h-16 max-w-md grid-cols-2 items-center px-4">
-          {BUSINESS_NAV_ITEMS.map((item) => {
+        <div className="mx-auto grid h-16 max-w-md grid-cols-3 items-center px-4">
+          {businessNavItems.map((item) => {
             const active = pathname === item.path;
             const Icon = item.icon;
             return (

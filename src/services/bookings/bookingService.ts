@@ -45,8 +45,7 @@ export const bookingService = {
       return resolved.failure;
     }
 
-    const clientAny = resolved.client as any;
-    const { data, error } = await clientAny.rpc('create_atomic_booking', {
+    const { data, error } = await resolved.client.rpc('create_atomic_booking', {
       p_driver_user_id: params.driverUserId,
       p_listing_id: params.listingId,
       p_parking_space_id: params.parkingSpaceId ?? null,
@@ -66,20 +65,20 @@ export const bookingService = {
       return mapSupabaseError(error, 'Failed to create atomic booking due to database error.');
     }
 
-    const rows = data as any[];
-    if (!rows || rows.length === 0 || rows[0]?.booking_status === 'error') {
-      const errRow = rows?.[0];
+    const rows = data ?? [];
+    const firstRow = rows[0];
+    if (!firstRow || firstRow.booking_status === 'error' || !firstRow.booking_id || !firstRow.booking_reference) {
       return failResult(
         'CONFLICT',
-        errRow?.error_message || 'Booking failed due to slot conflict or inactive listing.',
+        firstRow?.error_message || 'Booking failed due to slot conflict or inactive listing.',
         'supabase',
-        errRow?.error_code
+        firstRow?.error_code ?? undefined
       );
     }
 
     return okResult({
-      bookingId: rows[0].booking_id,
-      bookingReference: rows[0].booking_reference,
+      bookingId: firstRow.booking_id,
+      bookingReference: firstRow.booking_reference,
     });
   },
 
@@ -89,8 +88,7 @@ export const bookingService = {
       return resolved.failure;
     }
 
-    const clientAny = resolved.client as any;
-    const { data, error } = await clientAny
+    const { data, error } = await resolved.client
       .from('bookings')
       .select('*')
       .eq('driver_user_id', userId)
@@ -100,7 +98,7 @@ export const bookingService = {
       return mapSupabaseError(error, 'Failed to fetch bookings.');
     }
 
-    const mapped: BookingRecord[] = (data || []).map((b: any) => ({
+    const mapped: BookingRecord[] = (data ?? []).map((b) => ({
       id: b.id,
       bookingReference: b.booking_reference,
       driverUserId: b.driver_user_id,
@@ -118,7 +116,7 @@ export const bookingService = {
       currency: b.currency || 'INR',
       bookingStatus: b.booking_status,
       paymentStatus: b.payment_status,
-      paymentMethod: b.payment_method,
+      paymentMethod: b.payment_method ?? undefined,
       createdAt: b.created_at,
     }));
 

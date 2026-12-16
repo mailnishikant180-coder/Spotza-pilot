@@ -105,7 +105,17 @@ export function BookingPreview() {
       return;
     }
     tapGuardRef.current = true;
-    navigate(`/driver/parking/${space.id}/payment`);
+    navigate(`/driver/parking/${space.id}/payment`, {
+      state: {
+        entryDate,
+        entryTime,
+        durationHours,
+        durationMode,
+        vehicleId: selectedVehicle?.id ?? null,
+        vehicleLabel: selectedVehicle?.label ?? 'Default Demo Vehicle',
+        vehicleCategory: selectedVehicle?.category ?? 'car',
+      },
+    });
     window.setTimeout(() => {
       tapGuardRef.current = false;
     }, 350);

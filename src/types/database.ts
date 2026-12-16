@@ -58,6 +58,13 @@ export type DbBookingStatus =
 
 export type DbEnquiryStatus = 'new' | 'reviewing' | 'contacted' | 'archived';
 
+export type DbPaymentStatus =
+  | 'pending'
+  | 'paid'
+  | 'failed'
+  | 'refunded'
+  | 'cash_due';
+
 export type ProfileRow = {
   id: string;
   full_name: string;
@@ -395,16 +402,56 @@ export type BookingRow = {
   driver_user_id: string;
   listing_id: string;
   parking_space_id: string | null;
-  vehicle_id: string;
+  vehicle_id: string | null;
   start_datetime: string;
   end_datetime: string;
   vehicle_category: DbVehicleType;
+  booking_duration_mode: DbPricingUnit;
   base_amount: number;
+  service_fee_amount: number;
+  tax_amount: number;
   total_amount: number;
   currency: string;
   booking_status: DbBookingStatus;
+  payment_status: DbPaymentStatus;
+  payment_method: string | null;
   created_at: string;
   updated_at: string;
+};
+
+export type BookingInsert = {
+  id?: string;
+  booking_reference: string;
+  driver_user_id: string;
+  listing_id: string;
+  parking_space_id?: string | null;
+  vehicle_id?: string | null;
+  start_datetime: string;
+  end_datetime: string;
+  vehicle_category: DbVehicleType;
+  booking_duration_mode?: DbPricingUnit;
+  base_amount: number;
+  service_fee_amount?: number;
+  tax_amount?: number;
+  total_amount: number;
+  currency?: string;
+  booking_status?: DbBookingStatus;
+  payment_status?: DbPaymentStatus;
+  payment_method?: string | null;
+};
+
+export type BookingUpdate = {
+  booking_status?: DbBookingStatus;
+  payment_status?: DbPaymentStatus;
+  payment_method?: string | null;
+};
+
+export type CreateAtomicBookingResultRow = {
+  booking_id: string | null;
+  booking_reference: string | null;
+  booking_status: string;
+  error_code: string | null;
+  error_message: string | null;
 };
 
 export type BusinessEnquiryRow = {
@@ -598,8 +645,8 @@ export type Database = {
       };
       bookings: {
         Row: BookingRow;
-        Insert: Record<string, never>;
-        Update: Record<string, never>;
+        Insert: BookingInsert;
+        Update: BookingUpdate;
         Relationships: [];
       };
       business_enquiries: {
@@ -664,6 +711,24 @@ export type Database = {
           target_feature_key: string;
         };
         Returns: boolean;
+      };
+      create_atomic_booking: {
+        Args: {
+          p_driver_user_id: string;
+          p_listing_id: string;
+          p_parking_space_id: string | null;
+          p_vehicle_id: string | null;
+          p_start_datetime: string;
+          p_end_datetime: string;
+          p_vehicle_category: string;
+          p_duration_mode: string;
+          p_base_amount: number;
+          p_service_fee_amount: number;
+          p_tax_amount: number;
+          p_total_amount: number;
+          p_booking_reference: string;
+        };
+        Returns: CreateAtomicBookingResultRow[];
       };
     };
   };

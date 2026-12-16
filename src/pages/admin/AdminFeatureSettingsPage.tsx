@@ -18,11 +18,12 @@ import {
   Card,
   Container,
   Input,
-  Logo,
   Select,
   type SelectOption,
 } from '@/src/components';
-import { AUTH_ROUTES } from '@/src/constants/routes';
+import {
+  ADMIN_ROUTES,
+} from '@/src/constants/routes';
 import {
   PAID_GEOCODING_FLAG_KEY,
   PAID_MAPS_FLAG_KEY,
@@ -160,24 +161,15 @@ export function AdminFeatureSettingsPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[var(--spotza-warm-white)] py-8 text-[var(--spotza-text-primary)]">
-      <Container maxWidth="lg" className="space-y-6">
-        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--spotza-border-subtle)] pb-4">
-          <div className="flex items-center gap-3">
-            <Logo size="sm" />
+    <Container maxWidth="lg" className="space-y-6 py-8">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--spotza-border-subtle)] pb-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
             <Badge variant="success">Authorized Admin</Badge>
+            <Badge variant="info" showIcon={false}>
+              Cost &amp; Feature Gating
+            </Badge>
           </div>
-          <Button
-            variant="outline"
-            size="sm"
-            leftIcon={<ArrowLeft className="h-4 w-4" />}
-            onClick={() => navigate(AUTH_ROUTES.ROLE_SELECTION)}
-          >
-            Back to Role Selection
-          </Button>
-        </header>
-
-        <div className="space-y-2">
           <h1 className="text-2xl font-extrabold tracking-tight text-[var(--spotza-deep-forest)]">
             Admin Feature &amp; Map Cost-Control Settings
           </h1>
@@ -187,6 +179,15 @@ export function AdminFeatureSettingsPage() {
             trigger external API charges.
           </p>
         </div>
+        <Button
+          variant="outline"
+          size="sm"
+          leftIcon={<ArrowLeft className="h-4 w-4" />}
+          onClick={() => navigate(ADMIN_ROUTES.DASHBOARD)}
+        >
+          Back to Control Centre
+        </Button>
+      </div>
 
         <Alert variant="info" title="Database-Enforced Authorization">
           Mutations to <code>feature_flags</code> and{' '}
@@ -416,6 +417,5 @@ export function AdminFeatureSettingsPage() {
           </div>
         </div>
       </Container>
-    </div>
   );
 }

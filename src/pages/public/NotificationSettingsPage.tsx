@@ -10,6 +10,7 @@ import {
   Container,
   Divider,
 } from '@/src/components';
+import { NOTIFICATION_ROUTES } from '@/src/constants/routes';
 
 export function NotificationSettingsPage() {
   const navigate = useNavigate();
@@ -34,8 +35,13 @@ export function NotificationSettingsPage() {
   return (
     <Container maxWidth="md" className="space-y-6 py-6 sm:py-8">
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--spotza-border-subtle)] pb-4">
-        <div>
-          <Badge variant="success">Communication Preferences</Badge>
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="success">Communication Preferences</Badge>
+            <Badge variant="warning" showIcon={false}>
+              Local Session Preview
+            </Badge>
+          </div>
           <h1 className="text-2xl font-extrabold tracking-tight text-[var(--spotza-deep-forest)] sm:text-3xl">
             Notification Settings
           </h1>
@@ -47,15 +53,22 @@ export function NotificationSettingsPage() {
           variant="outline"
           size="sm"
           leftIcon={<ArrowLeft className="h-4 w-4" />}
-          onClick={() => navigate('/notifications')}
+          onClick={() => navigate(NOTIFICATION_ROUTES.INBOX)}
         >
           Back to Inbox
         </Button>
       </header>
 
+      <Alert variant="info" title="Preview Controls">
+        Preference toggles below are interactive in your current browser session
+        and will persist to your account profile once notification-preference
+        database columns are connected.
+      </Alert>
+
       {savedSuccess && (
-        <Alert variant="success" title="Preferences Saved">
-          Your notification preferences have been updated securely in local state and database profile.
+        <Alert variant="success" title="Preview Preferences Updated">
+          Your notification preference selection was applied for this browser
+          session.
         </Alert>
       )}
 

@@ -9,12 +9,18 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/src/app/AuthContext';
 import {
+  Alert,
   Badge,
   Button,
   Card,
   Container,
 } from '@/src/components';
-import { AUTH_ROUTES } from '@/src/constants/routes';
+import {
+  AUTH_ROUTES,
+  DRIVER_ROUTES,
+  NOTIFICATION_ROUTES,
+  OWNER_ROUTES,
+} from '@/src/constants/routes';
 import { cn } from '@/src/utils/cn';
 
 export interface NotificationItem {
@@ -32,17 +38,17 @@ const INITIAL_NOTIFICATIONS: readonly NotificationItem[] = [
     id: 'notif-1',
     category: 'booking',
     title: 'Booking Confirmed · Nehru Place District Hub',
-    message: 'Your parking reservation for Car (DL-01-AB-1234) on Dec 16 at 09:00 AM is confirmed. Bay #A-14 allocated.',
-    actionUrl: '/driver/bookings',
+    message: 'Sample preview: Your parking reservation for Car (DL-01-AB-1234) on Dec 16 at 09:00 AM is confirmed. Bay #A-14 allocated.',
+    actionUrl: DRIVER_ROUTES.BOOKINGS,
     isRead: false,
     createdAt: '10 mins ago',
   },
   {
     id: 'notif-2',
     category: 'payment',
-    title: 'Payment Successful (₹354.00)',
-    message: 'Successfully processed payment via UPI for booking REF-89412. Receipt saved in ledger.',
-    actionUrl: '/driver/bookings',
+    title: 'Sample Payment Preview (₹354.00)',
+    message: 'Sample receipt preview for booking REF-89412. Live payment gateway receipts will populate once billing webhooks are enabled.',
+    actionUrl: DRIVER_ROUTES.BOOKINGS,
     isRead: false,
     createdAt: '12 mins ago',
   },
@@ -50,7 +56,7 @@ const INITIAL_NOTIFICATIONS: readonly NotificationItem[] = [
     id: 'notif-3',
     category: 'security',
     title: 'Account Security Alert',
-    message: 'A new session was authenticated securely via Supabase Auth from Delhi NCR.',
+    message: 'A new session was initialized on this device. Review security settings in Account & Profile.',
     actionUrl: AUTH_ROUTES.ACCOUNT,
     isRead: true,
     createdAt: '2 hours ago',
@@ -58,9 +64,9 @@ const INITIAL_NOTIFICATIONS: readonly NotificationItem[] = [
   {
     id: 'notif-4',
     category: 'payout',
-    title: 'Owner Payout Successful (₹14,200.00)',
-    message: 'Your weekly settlement has been transferred successfully to HDFC Bank •••• 4589.',
-    actionUrl: '/owner/earnings',
+    title: 'Sample Owner Payout Preview (₹14,200.00)',
+    message: 'Sample payout settlement preview for illustrative bank account •••• 4589.',
+    actionUrl: OWNER_ROUTES.EARNINGS,
     isRead: true,
     createdAt: 'Yesterday',
   },
@@ -101,6 +107,9 @@ export function NotificationsCenterPage() {
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="success">SPOTZA Communication Centre</Badge>
+            <Badge variant="warning" showIcon={false}>
+              Sample Preview Feed
+            </Badge>
             {unreadCount > 0 && (
               <Badge variant="error" showIcon={false}>
                 {unreadCount} Unread
@@ -120,7 +129,7 @@ export function NotificationsCenterPage() {
             variant="outline"
             size="sm"
             leftIcon={<Settings className="h-4 w-4" />}
-            onClick={() => navigate('/notifications/settings')}
+            onClick={() => navigate(NOTIFICATION_ROUTES.SETTINGS)}
           >
             Preferences
           </Button>
@@ -146,6 +155,12 @@ export function NotificationsCenterPage() {
           )}
         </div>
       </header>
+
+      <Alert variant="info" title="Sample Notification Feed (Local Preview)">
+        Items shown below are sample preview notifications managed in local
+        browser state until the database notifications table and delivery
+        workers are connected.
+      </Alert>
 
       {/* Category filter tabs */}
       <div className="flex flex-wrap gap-2">

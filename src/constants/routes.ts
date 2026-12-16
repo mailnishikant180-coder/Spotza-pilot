@@ -80,6 +80,14 @@ export const ADMIN_ROUTES = {
 } as const;
 
 /**
+ * Protected notification inbox and preferences routes.
+ */
+export const NOTIFICATION_ROUTES = {
+  INBOX: '/notifications',
+  SETTINGS: '/notifications/settings',
+} as const;
+
+/**
  * Temporary development verification routes isolated from production public pages.
  */
 export const DEV_ROUTES = {

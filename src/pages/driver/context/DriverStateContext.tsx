@@ -62,6 +62,7 @@ interface DriverStateContextValue {
   parkingSpaces: readonly DemoParkingSpace[];
   liveConfirmedListings: readonly PublicParkingDiscoveryRow[];
   isLoadingLiveListings: boolean;
+  liveListingsError: string | null;
   refreshLiveListings: () => Promise<void>;
   driverLocation: UseDriverLocationResult;
   selectedOrigin: Coordinates | null;
@@ -127,6 +128,9 @@ export function DriverStateProvider({ children }: { children: ReactNode }) {
     readonly PublicParkingDiscoveryRow[]
   >([]);
   const [isLoadingLiveListings, setIsLoadingLiveListings] = useState(false);
+  const [liveListingsError, setLiveListingsError] = useState<string | null>(
+    null
+  );
 
   const [customOrigin, setCustomOrigin] = useState<Coordinates | null>(null);
   const [customOriginLabel, setCustomOriginLabel] = useState('');
@@ -162,13 +166,18 @@ export function DriverStateProvider({ children }: { children: ReactNode }) {
   const refreshLiveListings = useCallback(async () => {
     if (!isLiveBackend) {
       setLiveConfirmedListings([]);
+      setLiveListingsError(null);
       return;
     }
     setIsLoadingLiveListings(true);
+    setLiveListingsError(null);
     const res = await getPublicParkingListings({ limit: 50 });
     setIsLoadingLiveListings(false);
     if (res.ok) {
       setLiveConfirmedListings(res.data);
+    } else {
+      setLiveConfirmedListings([]);
+      setLiveListingsError(res.error.message);
     }
   }, [isLiveBackend]);
 
@@ -511,6 +520,7 @@ export function DriverStateProvider({ children }: { children: ReactNode }) {
       parkingSpaces: DEMO_PARKING_SPACES,
       liveConfirmedListings,
       isLoadingLiveListings,
+      liveListingsError,
       refreshLiveListings,
       driverLocation,
       selectedOrigin,
@@ -556,6 +566,7 @@ export function DriverStateProvider({ children }: { children: ReactNode }) {
       isLoadingLiveListings,
       isParkingSaved,
       liveConfirmedListings,
+      liveListingsError,
       notify,
       recentlyViewedIds,
       recordViewedParking,
