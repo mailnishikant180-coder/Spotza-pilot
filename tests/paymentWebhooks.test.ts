@@ -207,4 +207,47 @@ describe('SPOTZA Payment Lifecycle & Webhook Security', () => {
     expect(tamperedAmount.processingStatus).toBe('rejected_mismatch');
     expect(store.payment.status).toBe('pending');
   });
+
+  it('rejects late capture webhooks when the booking is already expired or cancelled (BOOKING_NOT_ACTIVE)', async () => {
+    const store = createInMemoryWebhookStore({
+      paymentId: 'pay-3',
+      bookingId: 'bkg-3',
+      orderId: 'order_expired_booking',
+      amount: 320,
+      currency: 'INR',
+      status: 'pending',
+      bookingStatus: 'expired',
+      paymentSubStatus: 'pending',
+    });
+
+    const rawBody = JSON.stringify({
+      event: 'payment.captured',
+      order_id: 'order_expired_booking',
+      amount: 320,
+    });
+    const sig = await computeHmacSha256Hex(SECRET, rawBody);
+
+    const lateCapture = await processVerifiedWebhookEvent(
+      {
+        provider: 'razorpay',
+        eventId: 'evt_late_capture',
+        eventType: 'payment.captured',
+        orderId: 'order_expired_booking',
+        providerPaymentId: 'pay_rzp_late',
+        targetPaymentStatus: 'captured',
+        amount: 320,
+        currency: 'INR',
+        rawBody,
+        signatureHeader: sig,
+        webhookSecret: SECRET,
+      },
+      store
+    );
+
+    expect(lateCapture.ok).toBe(false);
+    expect(lateCapture.processingStatus).toBe('failed');
+    expect(lateCapture.errorCode).toBe('BOOKING_NOT_ACTIVE');
+    expect(store.payment.bookingStatus).toBe('expired');
+    expect(store.auditLog.length).toBe(0);
+  });
 });

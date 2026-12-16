@@ -1,6 +1,6 @@
-# SPOTZA Database Schema Reference (Migrations `0001` – `0013`)
+# SPOTZA Database Schema Reference (Migrations `0001` – `0014`)
 
-Normalized PostgreSQL 15+ schema with PostGIS, Row Level Security, payment idempotency, configurable commission accounting, and integrated EV charging support across `supabase/migrations/0001_*.sql` through `0013_*.sql`.
+Normalized PostgreSQL 15+ schema with PostGIS, Row Level Security, payment idempotency, configurable commission accounting, and integrated EV charging support across `supabase/migrations/0001_*.sql` through `0014_*.sql`.
 
 ---
 
@@ -67,6 +67,7 @@ business_enquiries (standalone write-only public intake; admin-only reads)
 - `public.search_nearby_listings(...)` (`0013`): PostGIS spatial radius filter (`ST_DWithin` / `ST_Distance`) with optional `require_ev_charging` and `require_available_ev_charger` filters.
 - `public.get_peak_simultaneous_occupancy(...)` (`0011`): Sweep-line event calculation (`-1` departures processed before `+1` arrivals) combining active bookings and unexpired holds across both assigned bays and pooled capacity.
 - `public.calculate_booking_quote(...)` (`0011`): Authoritative `NUMERIC(10, 2)` server-side quote engine resolving listing pricing, demand multiplier, discounts, commission rules, operator settlement agreements, and GST/taxes.
-- `public.create_atomic_booking(...)` (`0011`): `SECURITY DEFINER` RPC pinning `search_path = pg_catalog, public`, deriving caller identity strictly from `auth.uid()`, ignoring client-supplied monetary totals, validating space/vehicle ownership, schedules, blocked dates, and peak simultaneous occupancy, and inserting `awaiting_payment` / `pending` records.
-- `public.cancel_user_booking(...)` (`0011`) & `public.expire_stale_bookings_and_holds()` (`0011`): Atomic booking cancellation/release and `service_role`-only stale hold/checkout expiration.
-- `public.process_payment_webhook_event(...)` (`0012`): `service_role`-only atomic webhook verification, replay deduplication, amount/currency validation, and payment/booking/hold state transition processor.
+- `public.create_atomic_booking(...)` (`0011`, `0014`): `SECURITY DEFINER` RPC pinning `search_path = pg_catalog, public`, deriving caller identity strictly from `auth.uid()`, ignoring client-supplied monetary totals, validating space/vehicle ownership & vehicle category parity (`SPACE_VEHICLE_MISMATCH`), schedules, blocked dates, and peak simultaneous occupancy, and inserting `awaiting_payment` / `pending` records.
+- `public.attach_ev_charger_to_booking(...)` (`0014`): `SECURITY DEFINER` RPC reserving an operational listing EV charger without overlapping sessions and recalculating the authoritative server-side quote & pending payment amount.
+- `public.cancel_user_booking(...)` & `public.expire_stale_bookings_and_holds()` (`0011`, `0014`): Atomic booking cancellation/expiration synchronized with `payments`, `booking_holds`, and `ev_charging_sessions`.
+- `public.process_payment_webhook_event(...)` (`0012`, `0014`): `service_role`-only atomic webhook verification, replay deduplication, amount/currency validation, inactive-booking guard (`BOOKING_NOT_ACTIVE`), and payment/booking/hold state transition processor.

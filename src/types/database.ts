@@ -1,6 +1,6 @@
 /**
  * SPOTZA PostgreSQL & Supabase Typed Schema Definitions.
- * Matches `supabase/migrations/0001_initial_schema.sql` through `0013_ev_charging_architecture_and_discovery.sql`.
+ * Matches `supabase/migrations/0001_initial_schema.sql` through `0014_remediation_parity_ev_and_webhook_guards.sql`.
  *
  * All table row/insert/update definitions use TypeScript `type` aliases so they
  * structurally satisfy `@supabase/supabase-js` `GenericTable` without `any`.
@@ -81,6 +81,8 @@ export type DbPaymentSubStatus =
   | 'processing'
   | 'verified'
   | 'failed'
+  | 'pending_collection'
+  | 'collected'
   | 'cash_pending'
   | 'cash_collected';
 
@@ -688,47 +690,80 @@ export type BookingFinancialBreakdownRow = {
 
 export type PayoutAccountRow = {
   id: string;
-  owner_user_id: string;
+  user_id: string;
   business_profile_id: string | null;
+  account_type: 'bank_account' | 'upi_id';
   account_holder_name: string;
-  account_type: 'bank_account' | 'upi';
+  account_number_masked: string;
+  ifsc_or_routing: string | null;
   bank_name: string | null;
-  account_number_masked: string | null;
-  ifsc_code: string | null;
-  upi_id: string | null;
-  verification_status: 'pending' | 'verified' | 'rejected';
   is_default: boolean;
+  is_verified: boolean;
   created_at: string;
   updated_at: string;
 };
 
+export type PayoutAccountInsert = {
+  id?: string;
+  user_id: string;
+  business_profile_id?: string | null;
+  account_type?: 'bank_account' | 'upi_id';
+  account_holder_name: string;
+  account_number_masked: string;
+  ifsc_or_routing?: string | null;
+  bank_name?: string | null;
+  is_default?: boolean;
+  is_verified?: false;
+};
+
+export type PayoutAccountUpdate = {
+  account_holder_name?: string;
+  account_number_masked?: string;
+  ifsc_or_routing?: string | null;
+  bank_name?: string | null;
+  is_default?: boolean;
+};
+
 export type PayoutRequestRow = {
   id: string;
-  owner_user_id: string;
+  user_id: string;
   business_profile_id: string | null;
   payout_account_id: string;
-  requested_amount: number;
-  platform_commission_deducted: number;
-  net_payout_amount: number;
+  reference_id: string;
+  amount: number;
   currency: string;
-  payout_status: 'requested' | 'under_review' | 'processing' | 'successful' | 'failed';
-  gateway_transfer_ref: string | null;
+  payout_status: 'requested' | 'processing' | 'successful' | 'failed' | 'reversed';
   failure_reason: string | null;
-  requested_at: string;
   completed_at: string | null;
   created_at: string;
   updated_at: string;
 };
 
+export type PayoutRequestInsert = {
+  id?: string;
+  user_id: string;
+  business_profile_id?: string | null;
+  payout_account_id: string;
+  reference_id: string;
+  amount: number;
+  currency?: string;
+  payout_status?: 'requested';
+  failure_reason?: null;
+  completed_at?: null;
+};
+
 export type CashCollectionLedgerRow = {
   id: string;
   booking_id: string;
+  listing_id: string;
   owner_user_id: string;
-  cash_expected_amount: number;
-  cash_collected_amount: number;
+  collected_amount: number;
   commission_due_amount: number;
-  collection_status: 'pending' | 'collected_by_host' | 'settled' | 'disputed';
-  marked_at: string | null;
+  net_owner_cash: number;
+  collection_status: 'pending_collection' | 'collected' | 'disputed' | 'settled';
+  collector_user_id: string | null;
+  collected_at: string | null;
+  notes: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -838,6 +873,16 @@ export type CancelUserBookingResultRow = {
   ok: boolean;
   booking_status: string | null;
   payment_status: string | null;
+  error_code: string | null;
+  error_message: string | null;
+};
+
+export type AttachEvChargerResultRow = {
+  ok: boolean;
+  ev_session_id: string | null;
+  ev_charging_amount: number;
+  total_amount: number;
+  currency: string;
   error_code: string | null;
   error_message: string | null;
 };
@@ -1105,13 +1150,13 @@ export type Database = {
       };
       payout_accounts: {
         Row: PayoutAccountRow;
-        Insert: Partial<PayoutAccountRow>;
-        Update: Partial<PayoutAccountRow>;
+        Insert: PayoutAccountInsert;
+        Update: PayoutAccountUpdate;
         Relationships: [];
       };
       payout_requests: {
         Row: PayoutRequestRow;
-        Insert: Partial<PayoutRequestRow>;
+        Insert: PayoutRequestInsert;
         Update: Partial<PayoutRequestRow>;
         Relationships: [];
       };
@@ -1248,6 +1293,14 @@ export type Database = {
           p_reason?: string | null;
         };
         Returns: CancelUserBookingResultRow[];
+      };
+      attach_ev_charger_to_booking: {
+        Args: {
+          p_booking_id: string;
+          p_ev_charger_id: string;
+          p_estimated_kwh?: number | null;
+        };
+        Returns: AttachEvChargerResultRow[];
       };
     };
   };

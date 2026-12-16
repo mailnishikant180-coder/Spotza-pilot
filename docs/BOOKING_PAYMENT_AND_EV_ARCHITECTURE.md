@@ -36,14 +36,16 @@
    - Invokes `public.process_payment_webhook_event(...)` (`service_role` only).
    - Deduplicates retries via `UNIQUE (provider, event_id)` on `payment_webhook_events` (`ignored_duplicate`).
    - Validates exact `amount` and `currency` against the locked `payments` row (`rejected_mismatch` on discrepancy).
-   - Transitions `payments`, `bookings`, and `booking_holds` (`converted` on capture, `released` on failure, `expired` on timeout) and appends an audit record to `payment_transactions`.
+   - Rejects `succeeded` / `captured` / `processing` webhooks if the linked booking is already `cancelled` or `expired` (`BOOKING_NOT_ACTIVE`) so stale captures cannot resurrect released capacity.
+   - Transitions `payments`, `bookings`, `booking_holds`, and `ev_charging_sessions` (`converted` on capture, `released` on failure, `expired` on timeout) and appends an audit record to `payment_transactions`.
 
 ---
 
-## 4. Integrated EV Charging & Discovery Architecture (`0013` & `evChargerService.ts`)
+## 4. Integrated EV Charging & Discovery Architecture (`0013`, `0014` & `evChargerService.ts`)
 
 - **Three Distinct EV States** (never fabricated):
   1. **Facility Listed**: `parking_facilities` (`facility_type = 'ev_charging'`) / `has_ev_charging`.
   2. **Configured Operational Hardware**: `ev_chargers` rows with `operational_status = 'operational'` (`ac`/`dc`, `connector_type`, `max_power_kw`, `connector_count`).
   3. **Live Availability & Future Hardware Hook**: `availability_status` (`available`, `reserved`, `in_use`, `unavailable`) and `hardware_integration_status` defaulting to `'unconnected_manual'` until OCPP/charger vendor APIs are connected.
+- **Atomic EV Reservation (`attach_ev_charger_to_booking`)**: Locks the active operational charger, checks overlapping `ev_charging_sessions` against `connector_count`, calculates server-side tariff charges, updates `bookings` / `booking_financial_breakdowns` / pending `payments`, and creates an `ev_charging_sessions` reservation row.
 - **Discovery Integration**: `public_parking_discovery`, `search_nearby_listings`, `listingService.ts`, and `ParkingResults.tsx` expose and filter EV capabilities, security facilities, 24-hour access, and hourly pricing alongside existing non-EV parking listings.

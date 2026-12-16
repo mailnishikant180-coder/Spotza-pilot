@@ -17,8 +17,8 @@ describe('SPOTZA SQL Migration Sequence, RLS & Security Audit', () => {
     return readFileSync(join(MIGRATIONS_DIR, match), 'utf8');
   };
 
-  it('maintains sequential forward-only migrations 0001 through 0013', () => {
-    const expectedPrefixes = Array.from({ length: 13 }, (_, idx) =>
+  it('maintains sequential forward-only migrations 0001 through 0014', () => {
+    const expectedPrefixes = Array.from({ length: 14 }, (_, idx) =>
       String(idx + 1).padStart(4, '0')
     );
     for (const prefix of expectedPrefixes) {
@@ -26,7 +26,7 @@ describe('SPOTZA SQL Migration Sequence, RLS & Security Audit', () => {
     }
   });
 
-  it('remediates invalid 0008 INSERT USING policy and avoids FOR INSERT ... USING in 0010-0013', () => {
+  it('remediates invalid 0008 INSERT USING policy and avoids FOR INSERT ... USING in 0010-0014', () => {
     const m0010 = readMigration('0010_');
     expect(m0010).toContain(
       'DROP POLICY IF EXISTS "notifications_insert_system_or_admin" ON public.notifications;'
@@ -35,7 +35,7 @@ describe('SPOTZA SQL Migration Sequence, RLS & Security Audit', () => {
       'CREATE POLICY "notifications_insert_system_or_admin"\n  ON public.notifications FOR INSERT\n  TO authenticated\n  WITH CHECK (public.is_admin());'
     );
 
-    const remediationFiles = ['0010_', '0011_', '0012_', '0013_'];
+    const remediationFiles = ['0010_', '0011_', '0012_', '0013_', '0014_'];
     for (const prefix of remediationFiles) {
       const sql = readMigration(prefix);
       const invalidInsertPolicy =
@@ -106,5 +106,29 @@ describe('SPOTZA SQL Migration Sequence, RLS & Security Audit', () => {
     expect(m0013).toContain("hardware_integration_status TEXT NOT NULL DEFAULT 'unconnected_manual'");
     expect(m0013).toContain('CREATE OR REPLACE VIEW public.public_parking_discovery AS');
     expect(m0013).toContain('available_ev_charger_count');
+  });
+
+  it('pins search_path on 0002/0004 functions, widens payment_sub_status, prevents payout self-verify, and adds EV/webhook guards in 0014', () => {
+    const m0014 = readMigration('0014_');
+    expect(m0014).toContain('ALTER FUNCTION public.has_role(TEXT) SET search_path = pg_catalog, public;');
+    expect(m0014).toContain('ALTER FUNCTION public.is_admin() SET search_path = pg_catalog, public;');
+    expect(m0014).toContain('ALTER FUNCTION public.owns_listing(UUID) SET search_path = pg_catalog, public;');
+    expect(m0014).toContain('ALTER FUNCTION public.handle_new_auth_user() SET search_path = pg_catalog, public;');
+    expect(m0014).toContain('ALTER FUNCTION public.is_feature_enabled(TEXT) SET search_path = pg_catalog, public;');
+    expect(m0014).toContain("'cash_pending'");
+    expect(m0014).toContain("'cash_collected'");
+    expect(m0014).toContain('prevent_non_admin_payout_account_verification');
+    expect(m0014).toContain("'SPACE_VEHICLE_MISMATCH'");
+    expect(m0014).toContain("'BOOKING_NOT_ACTIVE'");
+    expect(m0014).toContain('CREATE OR REPLACE FUNCTION public.attach_ev_charger_to_booking');
+    expect(m0014).toContain('REVOKE ALL ON FUNCTION public.attach_ev_charger_to_booking(UUID, UUID, NUMERIC) FROM PUBLIC;');
+
+    const dbTypes = readFileSync(join(process.cwd(), 'src', 'types', 'database.ts'), 'utf8');
+    expect(dbTypes).toContain('ifsc_or_routing: string | null;');
+    expect(dbTypes).toContain('is_verified: boolean;');
+    expect(dbTypes).toContain('reference_id: string;');
+    expect(dbTypes).toContain('net_owner_cash: number;');
+    expect(dbTypes).not.toContain('requested_amount: number;');
+    expect(dbTypes).not.toContain('cash_expected_amount: number;');
   });
 });

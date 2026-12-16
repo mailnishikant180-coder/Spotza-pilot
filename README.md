@@ -4,7 +4,7 @@ Smart parking and integrated EV-charging marketplace platform built with React 1
 
 ## Backend Remediation & Implementation Readiness Status
 
-SPOTZA preserves its existing frontend architecture and Delhi NCR pilot scope while applying forward-only backend database migrations (`0010`–`0013`), hardened server-derived booking RPCs, webhook verification abstractions, configurable commission rules, and normalized EV charger models.
+SPOTZA preserves its existing frontend architecture and Delhi NCR pilot scope while applying forward-only backend database migrations (`0010`–`0014`), hardened server-derived booking & EV attachment RPCs, webhook verification guards, configurable commission rules, and schema-aligned TypeScript domain services.
 
 | Capability Area | Status | Notes |
 | --- | --- | --- |
@@ -54,6 +54,7 @@ Execute strictly in numeric order against PostgreSQL 15+ / Supabase:
 11. `0011_commission_pricing_and_secure_booking_rpc.sql` — `commission_rules`, `operator_commission_agreements`, `booking_financial_breakdowns`, `get_peak_simultaneous_occupancy`, `calculate_booking_quote`, hardened `create_atomic_booking`, `cancel_user_booking`, `expire_stale_bookings_and_holds`
 12. `0012_payment_lifecycle_and_webhook_idempotency.sql` — `payment_webhook_events`, `payment_transactions`, `service_role`-only `process_payment_webhook_event`
 13. `0013_ev_charging_architecture_and_discovery.sql` — `ev_chargers`, `ev_charging_tariffs`, `ev_charging_sessions`, upgraded `public_parking_discovery` & `search_nearby_listings`
+14. `0014_remediation_parity_ev_and_webhook_guards.sql` — `search_path` pinning on `0002`/`0004` helpers, `payment_sub_status` constraint parity, `payout_accounts` verification lock, `SPACE_VEHICLE_MISMATCH` & `demand_multiplier` persistence, `BOOKING_NOT_ACTIVE` webhook guard, and `attach_ev_charger_to_booking` RPC
 
 > For step-by-step deployment, verification queries, and rollback SQL, see [`docs/MIGRATION_AND_ROLLBACK_GUIDE.md`](./docs/MIGRATION_AND_ROLLBACK_GUIDE.md).
 

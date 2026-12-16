@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import {
+  buildPayoutRequestInsertPayload,
   calculateAuthoritativeBookingQuote,
   roundCurrency,
   type CommissionRuleConfig,
@@ -186,5 +187,27 @@ describe('SPOTZA Authoritative Pricing & Commission Engine', () => {
   it('prevents IEEE-754 floating point drift on minor-unit currency rounding', () => {
     expect(roundCurrency(0.1 + 0.2)).toBe(0.3);
     expect(roundCurrency(19.995)).toBe(20);
+  });
+
+  it('builds payout_requests payloads matching exact 0007/0010 database schema columns', () => {
+    const payload = buildPayoutRequestInsertPayload('owner-uuid-1', {
+      payoutAccountId: 'acct-uuid-1',
+      businessProfileId: 'biz-uuid-1',
+      requestedAmount: 1450.256,
+      currency: 'inr',
+      referenceId: 'PAYOUT-TEST-001',
+    });
+
+    expect(payload).toEqual({
+      user_id: 'owner-uuid-1',
+      business_profile_id: 'biz-uuid-1',
+      payout_account_id: 'acct-uuid-1',
+      reference_id: 'PAYOUT-TEST-001',
+      amount: 1450.26,
+      currency: 'INR',
+      payout_status: 'requested',
+      failure_reason: null,
+      completed_at: null,
+    });
   });
 });

@@ -19,6 +19,27 @@ export interface PayoutRequestDraft {
   businessProfileId?: string | null;
   requestedAmount: number;
   currency?: string;
+  referenceId?: string;
+}
+
+export function buildPayoutRequestInsertPayload(
+  userId: string,
+  draft: PayoutRequestDraft
+) {
+  const cleanAmount = Math.round(draft.requestedAmount * 100) / 100;
+  const fallbackRef = `PAYOUT-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
+
+  return {
+    user_id: userId,
+    business_profile_id: draft.businessProfileId ?? null,
+    payout_account_id: draft.payoutAccountId,
+    reference_id: draft.referenceId?.trim() || fallbackRef,
+    amount: cleanAmount,
+    currency: (draft.currency || 'INR').toUpperCase(),
+    payout_status: 'requested' as const,
+    failure_reason: null,
+    completed_at: null,
+  };
 }
 
 export async function getActiveCommissionRules(): Promise<
@@ -106,7 +127,7 @@ export async function getOwnerPayoutAccounts(): Promise<
   const { data, error } = await resolved.client
     .from('payout_accounts')
     .select('*')
-    .eq('owner_user_id', user.id)
+    .eq('user_id', user.id)
     .order('is_default', { ascending: false });
 
   if (error) {
@@ -141,20 +162,11 @@ export async function submitOwnerPayoutRequest(
     return failResult('AUTHENTICATION_REQUIRED', 'Sign in is required.', 'supabase');
   }
 
-  const cleanAmount = Math.round(draft.requestedAmount * 100) / 100;
+  const insertPayload = buildPayoutRequestInsertPayload(user.id, draft);
 
   const { data, error } = await resolved.client
     .from('payout_requests')
-    .insert({
-      owner_user_id: user.id,
-      business_profile_id: draft.businessProfileId ?? null,
-      payout_account_id: draft.payoutAccountId,
-      requested_amount: cleanAmount,
-      platform_commission_deducted: 0,
-      net_payout_amount: cleanAmount,
-      currency: (draft.currency || 'INR').toUpperCase(),
-      payout_status: 'requested',
-    })
+    .insert(insertPayload)
     .select('*')
     .single();
 

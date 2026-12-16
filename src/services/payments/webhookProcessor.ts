@@ -279,7 +279,38 @@ export async function processVerifiedWebhookEvent(
     }
   }
 
-  // 5. Enforce state machine rules
+  // 5. Never confirm or reactivate a booking that is already cancelled or expired
+  if (
+    (input.targetPaymentStatus === 'succeeded' ||
+      input.targetPaymentStatus === 'captured' ||
+      input.targetPaymentStatus === 'processing') &&
+    (payment.bookingStatus === 'cancelled' || payment.bookingStatus === 'expired')
+  ) {
+    await store.recordEventOutcome({
+      provider: input.provider,
+      eventId: input.eventId,
+      eventType: input.eventType,
+      orderId: input.orderId,
+      providerPaymentId,
+      signatureVerified: true,
+      payloadSha256: payloadHash,
+      processingStatus: 'failed',
+      errorReason:
+        'Late payment event received for cancelled/expired booking; manual refund review required.',
+    });
+    return {
+      ok: false,
+      processingStatus: 'failed',
+      bookingId: payment.bookingId,
+      paymentStatus: payment.status,
+      bookingStatus: payment.bookingStatus,
+      errorCode: 'BOOKING_NOT_ACTIVE',
+      errorMessage:
+        'Booking is already cancelled or expired; payment requires manual reconciliation or refund.',
+    };
+  }
+
+  // 6. Enforce state machine rules
   if (!isValidPaymentTransition(payment.status, input.targetPaymentStatus)) {
     await store.recordEventOutcome({
       provider: input.provider,

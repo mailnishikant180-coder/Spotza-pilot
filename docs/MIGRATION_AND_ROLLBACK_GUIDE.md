@@ -1,4 +1,4 @@
-# SPOTZA — Database Migration & Rollback Guide (`0001` – `0013`)
+# SPOTZA — Database Migration & Rollback Guide (`0001` – `0014`)
 
 > **Important**: Never run migrations directly against a production database without first creating a full snapshot/backup and verifying on staging.
 
@@ -6,7 +6,7 @@
 
 ## 1. Pre-Migration Backup (Mandatory)
 
-Using Supabase CLI or `pg_dump` before applying `0010`–`0013`:
+Using Supabase CLI or `pg_dump` before applying `0010`–`0014`:
 
 ```bash
 # Example logical backup (replace connection string from your secure vault)
@@ -35,6 +35,7 @@ Existing migrations `0001`–`0009` must remain intact for databases where they 
 0011_commission_pricing_and_secure_booking_rpc.sql
 0012_payment_lifecycle_and_webhook_idempotency.sql
 0013_ev_charging_architecture_and_discovery.sql
+0014_remediation_parity_ev_and_webhook_guards.sql
 ```
 
 Via Supabase CLI (staging first):
@@ -84,9 +85,23 @@ ORDER BY ordinal_position;
 
 ---
 
-## 4. Safe Rollback Procedures (Reverse Order: `0013` → `0010`)
+## 4. Safe Rollback Procedures (Reverse Order: `0014` → `0010`)
 
 Rollback scripts below revert the additive structures and RPCs cleanly without dropping core user/property/booking tables created in `0001`–`0009`.
+
+### Rollback `0014` (Parity Guards, Payout Self-Verify Lock & EV Attachment RPC)
+
+```sql
+BEGIN;
+
+DROP FUNCTION IF EXISTS public.attach_ev_charger_to_booking(UUID, UUID, NUMERIC);
+DROP TRIGGER IF EXISTS trg_payout_accounts_prevent_self_verify ON public.payout_accounts;
+DROP FUNCTION IF EXISTS public.prevent_non_admin_payout_account_verification();
+
+-- Re-apply 0011 create_atomic_booking/cancel_user_booking/expire_stale_bookings_and_holds
+-- and 0012 process_payment_webhook_event if rolling back past 0014.
+COMMIT;
+```
 
 ### Rollback `0013` (EV Charging & Discovery Upgrade)
 

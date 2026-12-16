@@ -29,6 +29,7 @@ export type {
   UserRoleNamespace,
 } from './routing';
 export type {
+  AttachEvChargerResultRow,
   BookingFinancialBreakdownRow,
   BookingHoldRow,
   BookingRow,
@@ -101,7 +102,10 @@ export type {
   PaymentRow,
   PaymentTransactionRow,
   PaymentWebhookEventRow,
+  PayoutAccountInsert,
   PayoutAccountRow,
+  PayoutAccountUpdate,
+  PayoutRequestInsert,
   PayoutRequestRow,
   PlatformSettingRow,
   ProfileInsert,

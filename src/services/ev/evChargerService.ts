@@ -1,4 +1,5 @@
 import type {
+  AttachEvChargerResultRow,
   EvChargerInsert,
   EvChargerRow,
   EvChargingSessionRow,
@@ -6,6 +7,7 @@ import type {
 } from '@/src/types/database';
 import {
   createValidationError,
+  failResult,
   mapSupabaseError,
   okResult,
   resolveConfiguredClient,
@@ -202,4 +204,57 @@ export async function getBookingEvSessions(
   }
 
   return okResult(data ?? []);
+}
+
+export async function attachEvChargerToBooking(params: {
+  bookingId: string;
+  evChargerId: string;
+  estimatedKwh?: number | null;
+}): Promise<ServiceResult<AttachEvChargerResultRow>> {
+  if (!params.bookingId.trim() || !params.evChargerId.trim()) {
+    return createValidationError(
+      'Booking ID and EV charger ID are required.'
+    );
+  }
+  if (
+    params.estimatedKwh != null &&
+    (!Number.isFinite(params.estimatedKwh) || params.estimatedKwh < 0)
+  ) {
+    return createValidationError('Estimated kWh must be zero or positive.');
+  }
+
+  const resolved = resolveConfiguredClient<AttachEvChargerResultRow>();
+  if (!resolved.ready) return resolved.failure;
+
+  const { data, error } = await resolved.client.rpc(
+    'attach_ev_charger_to_booking',
+    {
+      p_booking_id: params.bookingId,
+      p_ev_charger_id: params.evChargerId,
+      p_estimated_kwh: params.estimatedKwh ?? null,
+    }
+  );
+
+  if (error) {
+    return mapSupabaseError(
+      error,
+      'Failed to attach EV charger reservation to booking.'
+    );
+  }
+
+  const row = (data ?? [])[0];
+  if (!row || !row.ok) {
+    return failResult(
+      row?.error_code === 'FORBIDDEN'
+        ? 'PERMISSION_DENIED'
+        : row?.error_code === 'EV_CHARGER_CONFLICT'
+          ? 'CONFLICT'
+          : 'VALIDATION_ERROR',
+      row?.error_message || 'Failed to reserve EV charger for booking.',
+      'supabase',
+      row?.error_code ?? undefined
+    );
+  }
+
+  return okResult(row);
 }

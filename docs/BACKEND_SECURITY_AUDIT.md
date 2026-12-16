@@ -1,6 +1,6 @@
 # SPOTZA — Backend Security, Concurrency & Data Integrity Audit Report
 
-Independent audit and remediation log covering migrations `0001`–`0009`, TypeScript services, and driver checkout/discovery integration (`supabase/migrations/0010`–`0013`).
+Independent audit and remediation log covering migrations `0001`–`0009`, TypeScript services, and driver checkout/discovery integration (`supabase/migrations/0010`–`0014`).
 
 ## Issue Classification Table
 
@@ -21,6 +21,9 @@ Independent audit and remediation log covering migrations `0001`–`0009`, TypeS
 | **AUD-13** | Live discovery view & `ParkingResults.tsx` missing facility, pricing, and EV charger filters | **Confirmed** | High | `0002_rls_policies.sql` (`public_parking_discovery`); `ParkingResults.tsx` (lines 88–141) | `0013` creates normalized `ev_chargers` / `ev_charging_tariffs` / `ev_charging_sessions` and upgrades `public_parking_discovery` & `search_nearby_listings`; `listingService.ts` & `ParkingResults.tsx` apply EV, security, 24h, and rate filters honestly. |
 | **AUD-14** | Public exposure of `parking_properties` street address / PII or `service_role` key leakage in browser code | **Not Reproducible** | — | `parking_properties` RLS (`0002`), `public_parking_discovery`, `src/services/supabase/config.ts` | Verified safe: `parking_properties` blocks direct public reads; `public_parking_discovery` omits street addresses/PII; `config.ts` actively rejects `service_role` / `sb_secret_*` tokens in `VITE_*` vars. |
 | **AUD-15** | Open redirect via post-login `location.state.from` | **Not Reproducible** | — | `src/utils/navigation.ts` (`sanitizeInternalRedirectPath`) | Verified safe: rejects protocol-relative (`//`), external origins, and non-internal URLs. |
+| **AUD-16** | `0007` payout & cash-ledger column drift in TypeScript + `payout_accounts.is_verified` self-verify gap | **Confirmed** | Critical | `0007_payouts_and_payment_methods.sql`; `src/types/database.ts`; `src/services/commission/commissionService.ts` | Aligned `PayoutAccountRow`, `PayoutRequestRow`, `CashCollectionLedgerRow`, and `commissionService.ts` queries/inserts with exact `0007` columns (`user_id`, `ifsc_or_routing`, `is_verified`, `reference_id`, `amount`, `collected_amount`). `0014` locks `payout_accounts.is_verified` against non-admin inserts/updates and widens `bookings_payment_sub_status_check` for `cash_pending`/`cash_collected`. |
+| **AUD-17** | Late `succeeded`/`captured` webhook resurrecting `cancelled`/`expired` bookings & `demand_multiplier` / bay vehicle mismatch gaps | **Confirmed** | High | `0011_commission_pricing_and_secure_booking_rpc.sql`; `0012_payment_lifecycle_and_webhook_idempotency.sql`; `src/services/payments/webhookProcessor.ts` | `0014` & `webhookProcessor.ts` reject late captures on `cancelled`/`expired` bookings (`BOOKING_NOT_ACTIVE`), sync `payments`/`ev_charging_sessions` on cancellation/expiration, enforce `SPACE_VEHICLE_MISMATCH`, persist real `demand_multiplier`, and add concurrency-safe `attach_ev_charger_to_booking`. |
+| **AUD-18** | Remaining `SET search_path = public` in `0002`/`0004` `SECURITY DEFINER` helpers | **Confirmed** | Medium | `0002_rls_policies.sql`; `0004_auth_and_feature_flags.sql` | `0014` alters all 8 remaining `0002`/`0004` helpers/triggers to `SET search_path = pg_catalog, public`. |
 
 ---
 

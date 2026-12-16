@@ -241,10 +241,23 @@ export const bookingService = {
       );
     }
 
+    const { data: createdBooking } = await resolved.client
+      .from('bookings')
+      .select('total_amount, currency')
+      .eq('id', firstRow.booking_id)
+      .maybeSingle();
+
+    const authoritativeAmount =
+      createdBooking && Number.isFinite(Number(createdBooking.total_amount))
+        ? Number(createdBooking.total_amount)
+        : (params.totalAmount ?? 0);
+    const authoritativeCurrency = createdBooking?.currency || 'INR';
+
     const checkout = buildPendingCheckoutDescriptor({
       bookingId: firstRow.booking_id,
       bookingReference: firstRow.booking_reference,
-      amount: params.totalAmount ?? 0,
+      amount: authoritativeAmount,
+      currency: authoritativeCurrency,
       configuredProvider: params.configuredProvider,
     });
 
