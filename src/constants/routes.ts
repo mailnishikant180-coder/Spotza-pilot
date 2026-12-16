@@ -68,6 +68,14 @@ export const BUSINESS_ROUTES = {
 } as const;
 
 /**
+ * Admin interface routes under /admin namespace (Structure 07 & 11).
+ */
+export const ADMIN_ROUTES = {
+  DASHBOARD: '/admin',
+  FEATURES: '/admin/features',
+} as const;
+
+/**
  * Temporary development verification routes isolated from production public pages.
  */
 export const DEV_ROUTES = {

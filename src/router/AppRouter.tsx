@@ -2,6 +2,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { useAuth } from '@/src/app/AuthContext';
 import { LoadingState } from '@/src/components';
 import {
+  ADMIN_ROUTES,
   AUTH_ROUTES,
   BUSINESS_ROUTES,
   DEV_ROUTES,
@@ -9,6 +10,7 @@ import {
   PUBLIC_ROUTES,
   ROUTE_NAMESPACES,
 } from '@/src/constants/routes';
+import { AdminDashboard } from '@/src/pages/admin/AdminDashboard';
 import { AdminFeatureSettingsPage } from '@/src/pages/admin/AdminFeatureSettingsPage';
 import { BusinessDashboard } from '@/src/pages/business-partner/BusinessDashboard';
 import { BusinessLayout } from '@/src/pages/business-partner/BusinessLayout';
@@ -187,7 +189,7 @@ export function AppRouter() {
           </Route>
         </Route>
 
-        {/* Admin Namespace (Structure 07 — Admin-Controlled Feature Availability) */}
+        {/* Admin Namespace (Structure 07/11 — Admin Control Centre & Feature Availability) */}
         <Route
           element={
             <RouteGuard
@@ -197,10 +199,8 @@ export function AppRouter() {
             />
           }
         >
-          <Route
-            path={ROUTE_NAMESPACES.ADMIN}
-            element={<AdminFeatureSettingsPage />}
-          />
+          <Route path={ROUTE_NAMESPACES.ADMIN} element={<AdminDashboard />} />
+          <Route path={ADMIN_ROUTES.FEATURES} element={<AdminFeatureSettingsPage />} />
           <Route
             path={`${ROUTE_NAMESPACES.ADMIN}/*`}
             element={<Navigate to={ROUTE_NAMESPACES.ADMIN} replace />}
