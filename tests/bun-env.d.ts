@@ -1,0 +1,29 @@
+declare module 'bun:test' {
+  export function describe(name: string, fn: () => void): void;
+  export function it(name: string, fn: () => void | Promise<void>): void;
+  export function expect<T>(actual: T): {
+    toBe(expected: unknown): void;
+    toEqual(expected: unknown): void;
+    toContain(expected: unknown): void;
+    toBeGreaterThan(expected: number): void;
+    toBeLessThanOrEqual(expected: number): void;
+    toBeNull(): void;
+    not: {
+      toContain(expected: unknown): void;
+      toBe(expected: unknown): void;
+    };
+  };
+}
+
+declare module 'node:fs' {
+  export function readdirSync(path: string): string[];
+  export function readFileSync(path: string, encoding: 'utf8'): string;
+}
+
+declare module 'node:path' {
+  export function join(...paths: string[]): string;
+}
+
+declare const process: {
+  cwd(): string;
+};

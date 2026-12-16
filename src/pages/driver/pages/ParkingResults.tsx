@@ -116,6 +116,35 @@ export function ParkingResults() {
         if (filterCriteria.coverage === 'covered' && !item.covered) return false;
         if (filterCriteria.coverage === 'uncovered' && item.covered) return false;
         if (
+          filterCriteria.evChargingOnly &&
+          !item.has_ev_charging &&
+          item.ev_charger_count === 0
+        ) {
+          return false;
+        }
+        const facs = item.facilities ?? [];
+        if (
+          filterCriteria.securityOnly &&
+          !facs.includes('cctv') &&
+          !facs.includes('security_guard') &&
+          !facs.includes('controlled_entry')
+        ) {
+          return false;
+        }
+        if (
+          filterCriteria.twentyFourHourOnly &&
+          !facs.includes('twenty_four_hour_access')
+        ) {
+          return false;
+        }
+        if (
+          filterCriteria.maxHourlyRate !== null &&
+          item.hourly_base_rate !== null &&
+          Number(item.hourly_base_rate) > filterCriteria.maxHourlyRate
+        ) {
+          return false;
+        }
+        if (
           filterCriteria.radiusKm !== null &&
           item.distanceMeters !== null &&
           item.distanceMeters / 1000 > filterCriteria.radiusKm
@@ -133,8 +162,12 @@ export function ParkingResults() {
       });
   }, [
     filterCriteria.coverage,
+    filterCriteria.evChargingOnly,
+    filterCriteria.maxHourlyRate,
     filterCriteria.radiusKm,
+    filterCriteria.securityOnly,
     filterCriteria.sortBy,
+    filterCriteria.twentyFourHourOnly,
     liveConfirmedListings,
     searchCriteria.location,
     selectedOrigin,
@@ -392,6 +425,17 @@ export function ParkingResults() {
                       <Badge variant="info" showIcon={false}>
                         {item.covered ? 'Covered' : 'Uncovered'} · {item.total_capacity} bays
                       </Badge>
+                      {item.available_ev_charger_count > 0 ? (
+                        <Badge variant="success" showIcon={false}>
+                          EV Chargers: {item.available_ev_charger_count}/{item.ev_charger_count} Available
+                        </Badge>
+                      ) : item.has_ev_charging || item.ev_charger_count > 0 ? (
+                        <Badge variant="warning" showIcon={false}>
+                          {item.ev_charger_count > 0
+                            ? `EV Chargers (${item.ev_charger_count}) Busy / Unsynced`
+                            : 'EV Facility Listed'}
+                        </Badge>
+                      ) : null}
                     </div>
                     <h3 className="text-base font-bold text-[var(--spotza-deep-forest)]">
                       {item.title}

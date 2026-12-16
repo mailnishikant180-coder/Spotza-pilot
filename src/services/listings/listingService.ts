@@ -25,6 +25,10 @@ export interface PublicListingFilters {
   city?: string;
   locality?: string;
   coveredOnly?: boolean;
+  evChargingOnly?: boolean;
+  availableEvChargerOnly?: boolean;
+  securityOnly?: boolean;
+  twentyFourHourOnly?: boolean;
   limit?: number;
 }
 
@@ -34,6 +38,8 @@ export interface NearbySearchQuery {
   radiusKm?: number;
   city?: string;
   locality?: string;
+  evChargingOnly?: boolean;
+  availableEvChargerOnly?: boolean;
   limit?: number;
 }
 
@@ -62,17 +68,38 @@ export async function getPublicParkingListings(
   if (filters.coveredOnly) {
     query = query.eq('covered', true);
   }
+  if (filters.evChargingOnly) {
+    query = query.eq('has_ev_charging', true);
+  }
+  if (filters.availableEvChargerOnly) {
+    query = query.gt('available_ev_charger_count', 0);
+  }
+  if (filters.twentyFourHourOnly) {
+    query = query.contains('facilities', ['twenty_four_hour_access']);
+  }
 
   const { data, error } = await query;
   if (error) {
     return mapSupabaseError(error, 'Failed to load public parking listings.');
   }
 
-  return okResult(data ?? []);
+  const rows = (data ?? []).filter((item) => {
+    if (filters.securityOnly) {
+      const facs = item.facilities ?? [];
+      return (
+        facs.includes('cctv') ||
+        facs.includes('security_guard') ||
+        facs.includes('controlled_entry')
+      );
+    }
+    return true;
+  });
+
+  return okResult(rows);
 }
 
 /**
- * Prepared PostGIS nearby-search RPC wrapper for Structure 08/09 (NCR pilot & wider NCR).
+ * Prepared PostGIS nearby-search RPC wrapper with EV capability filters.
  */
 export async function searchNearbyListings(
   query: NearbySearchQuery
@@ -87,6 +114,8 @@ export async function searchNearbyListings(
     target_city: query.city?.trim() || null,
     target_locality: query.locality?.trim() || null,
     limit_count: query.limit ?? 50,
+    require_ev_charging: Boolean(query.evChargingOnly),
+    require_available_ev_charger: Boolean(query.availableEvChargerOnly),
   });
 
   if (error) {

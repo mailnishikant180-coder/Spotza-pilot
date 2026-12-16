@@ -1,69 +1,72 @@
-# SPOTZA Database Schema Reference (Structure 06)
+# SPOTZA Database Schema Reference (Migrations `0001` – `0013`)
 
-Normalized PostgreSQL schema defined in `supabase/migrations/0001_initial_schema.sql`, secured in `0002_rls_policies.sql`, and paired with Supabase Storage in `0003_storage_buckets_and_policies.sql`.
+Normalized PostgreSQL 15+ schema with PostGIS, Row Level Security, payment idempotency, configurable commission accounting, and integrated EV charging support across `supabase/migrations/0001_*.sql` through `0013_*.sql`.
 
 ---
 
 ## Entity-Relationship Overview
 
 ```text
-auth.users (Supabase Auth — Structure 07)
+auth.users (Supabase Auth)
   └── 1:1 ──> profiles
                 ├── 1:N ──> user_roles (driver | individual_owner | business_partner | admin)
                 ├── 1:N ──> vehicles (two_wheeler | car | suv | commercial)
+                ├── 1:N ──> notification_preferences & notifications
+                ├── 1:N ──> payout_accounts ──> payout_requests
+                ├── 1:N ──> operator_commission_agreements
                 ├── 1:N ──> business_profiles
                 │             └── 1:N (optional) ──> parking_properties
                 ├── 1:N ──> parking_properties ──────┘
                 │             └── 1:N ──> parking_listings
                 │                           ├── 1:N ──> parking_spaces
                 │                           ├── 1:N ──> parking_facilities
-                │                           ├── 1:N ──> parking_pricing (NUMERIC(10,2), default INR)
-                │                           ├── 1:N ──> parking_images (paths in parking-images bucket)
+                │                           ├── 1:N ──> parking_pricing (hourly|daily|weekly|monthly)
+                │                           ├── 1:N ──> parking_images
                 │                           ├── 1:N ──> parking_availability (day_of_week 0..6)
                 │                           ├── 1:N ──> parking_blocked_dates
+                │                           ├── 1:N ──> ev_chargers ──> ev_charging_tariffs
+                │                           ├── 1:N ──> booking_holds (optional booking_id link)
                 │                           ├── 1:N <── saved_parking <── N:1 profiles
-                │                           └── 1:N <── bookings (ON DELETE RESTRICT) <── N:1 profiles & vehicles
-                └── 1:N ──> platform_settings (updated_by)
+                │                           └── 1:N <── bookings (ON DELETE RESTRICT, vehicle_id NULLABLE)
+                │                                         ├── 1:1 ──> booking_financial_breakdowns
+                │                                         ├── 1:N ──> payments ──> payment_transactions
+                │                                         ├── 1:N ──> refunds
+                │                                         ├── 1:1 ──> cash_collection_ledger
+                │                                         └── 1:N ──> ev_charging_sessions
+                └── 1:N ──> platform_settings & feature_flags
 
+payment_webhook_events (UNIQUE(provider, event_id); service_role write / admin select)
+commission_rules (city/locality/facility/vehicle/listing priority rules; admin write)
 business_enquiries (standalone write-only public intake; admin-only reads)
 ```
 
 ---
 
-## Tables Summary
+## Core & Remediated Tables Summary
 
-| Table | Purpose | Primary Key / FKs | Delete Behaviour | RLS Summary |
-| --- | --- | --- | --- | --- |
-| `profiles` | Customer profile linked to Supabase user (no passwords) | `id -> auth.users(id)` | `CASCADE` | Own profile or `admin` |
-| `user_roles` | Granted roles separate from active UI role | `user_id -> profiles(id)`, `UNIQUE(user_id, role)` | `CASCADE` | Own roles or `admin`; self-granting `admin` blocked |
-| `vehicles` | Driver registered vehicles (`is_default` unique partial index) | `user_id -> profiles(id)` | `CASCADE` | Strictly owner (`user_id = auth.uid()`) |
-| `business_profiles` | Commercial entity metadata separate from personal profile | `owner_user_id -> profiles(id)` | `RESTRICT` | Owner (`owner_user_id = auth.uid()`) or `admin` |
-| `parking_properties` | Physical properties, separated address, nullable GPS + PostGIS `location_point` | `owner_user_id -> profiles(id)`, `business_profile_id -> business_profiles(id)` | `RESTRICT` / `SET NULL` | Direct access strictly owner/business/admin; public fields projected via `public_parking_discovery` |
-| `parking_listings` | Bookable parking offer under a property | `property_id -> parking_properties(id)`, `owner_user_id -> profiles(id)` | `CASCADE` / `RESTRICT` | `status = 'active'` readable publicly; mutations strictly owner/business/admin |
-| `parking_spaces` | Individual bay inventory inside a listing | `listing_id -> parking_listings(id)`, `UNIQUE(listing_id, space_identifier)` | `CASCADE` | Owner/business/admin |
-| `parking_facilities` | Normalized facility flags (`cctv`, `ev_charging`, etc.) | `listing_id -> parking_listings(id)`, `UNIQUE(listing_id, facility_type)` | `CASCADE` | Public read for active listings; owner/admin writes |
-| `parking_pricing` | Fixed-point decimal pricing (`hourly`, `daily`, `monthly`, default `INR`) | `listing_id -> parking_listings(id)` | `CASCADE` | Public read for active pricing on active listings; owner/admin writes |
-| `parking_images` | Storage path references to `parking-images` bucket | `listing_id -> parking_listings(id)` | `CASCADE` | Public read for active listings; owner/admin writes |
-| `parking_availability` | Weekly opening/closing hours & capacity | `listing_id -> parking_listings(id)`, `UNIQUE(listing_id, day_of_week)` | `CASCADE` | Public read for active listings; owner/admin writes |
-| `parking_blocked_dates` | Owner maintenance/unavailable date ranges | `listing_id -> parking_listings(id)` | `CASCADE` | Strictly owner/business/admin |
-| `saved_parking` | Driver bookmarked listings (`UNIQUE(user_id, listing_id)`) | `user_id -> profiles(id)`, `listing_id -> parking_listings(id)` | `CASCADE` | Strictly owning user (`user_id = auth.uid()`) |
-| `bookings` | Future booking ledger (schema prepared for Structure 10) | `driver_user_id -> profiles(id)`, `listing_id -> parking_listings(id)`, `parking_space_id -> parking_spaces(id)`, `vehicle_id -> vehicles(id)` | `RESTRICT` across all FKs | Driver, listing owner, or `admin` read-only; client mutations blocked until Structure 10 |
-| `business_enquiries` | Public commercial partner intake | `id` | N/A | Public write-only (`enquiry_status = 'new'`); `SELECT/UPDATE` admin only |
-| `platform_settings` | Controlled key/value JSONB platform configuration | `setting_key` unique, `updated_by -> profiles(id)` | `SET NULL` | Public read only when `is_public = TRUE`; writes admin only |
+| Table | Introduced | Key Columns / Constraints | RLS & Mutation Summary |
+| --- | --- | --- | --- |
+| `profiles`, `user_roles`, `vehicles`, `business_profiles` | `0001`, `0004` | `id -> auth.users(id)`, `UNIQUE(user_id, role)` | Self-access or `admin`; `'admin'` role escalation blocked |
+| `parking_properties`, `parking_listings` | `0001`, `0010` | `owner_user_id` immutable via `prevent_non_admin_owner_transfer` trigger | Owners manage own properties/listings; `business_profile_id` ownership verified on update (`0010`) |
+| `parking_spaces` | `0001`, `0010` | `UNIQUE(listing_id, space_identifier)` | Non-inactive bays on active listings readable publicly; owner/admin writes |
+| `parking_facilities`, `parking_pricing`, `parking_images`, `parking_availability`, `parking_blocked_dates`, `saved_parking` | `0001`, `0010` | `pricing_unit` supports `hourly`, `daily`, `weekly`, `monthly` (`0010`) | Active listing items readable publicly; `blocked_dates` owner/admin only |
+| `booking_holds` | `0006`, `0010` | `listing_id`, nullable `parking_space_id`, optional `booking_id`, `expires_at` | **Direct client INSERT dropped (`0010`)**; managed via server-side reservation/expiry workflows |
+| `bookings` | `0001`, `0006`, `0010`, `0011`, `0013` | `vehicle_id` **nullable** (`0010`), `booking_duration_mode` (`hourly`/`daily`/`weekly`/`monthly`/`custom`), `ev_charger_id`, `requires_ev_charging`, `ev_charging_amount` | Created exclusively via hardened `create_atomic_booking` (`0011`); read by driver, listing owner, or admin |
+| `payments`, `refunds` | `0006`, `0010` | `gateway_provider` (`provider_pending`, `razorpay`, `stripe`, `custom_partner`, `demo_test_gateway`) | Read by driver/admin; mutated strictly by trusted server webhook/backend RPCs |
+| `payment_webhook_events`, `payment_transactions` | `0012` | `UNIQUE(provider, event_id)`, `payload_sha256`, `signature_verified`, append-only audit log | `payment_webhook_events` admin select only; `payment_transactions` driver/owner/admin select; writes `service_role` only |
+| `commission_rules`, `operator_commission_agreements`, `booking_financial_breakdowns` | `0011` | `commission_payer` (`driver`/`owner`/`split`/`unassigned_config`), `settlement_model` (`platform_managed`/`partner_gateway_direct`/`hybrid_split`) | Active rules selectable by `authenticated`; rules/agreements mutated by `admin` only; breakdowns immutable |
+| `payout_accounts`, `payout_requests`, `cash_collection_ledger` | `0007`, `0010` | `payout_requests` insert strictly enforces `payout_status = 'requested'` and owned `payout_account_id` (`0010`) | `cash_collection_ledger` direct mutation restricted to `admin` (`0010`) |
+| `notifications`, `notification_preferences` | `0008`, `0010` | Fixed invalid `0008` `FOR INSERT ... USING` policy -> `WITH CHECK (public.is_admin())` (`0010`) | Users manage own preferences/read flags; admin-only direct insert |
+| `ev_chargers`, `ev_charging_tariffs`, `ev_charging_sessions` | `0013` | `charger_type` (`ac`/`dc`), `connector_type`, `operational_status`, `availability_status`, `hardware_integration_status` (`unconnected_manual` default) | Active listing chargers/tariffs publicly readable; sessions readable by booking driver/owner/admin |
 
 ---
 
-## Views & Spatial Functions
+## Key Database Functions & Views
 
-- **`public.public_parking_discovery` (VIEW)**: Projects active `parking_listings` joined with non-sensitive `parking_properties` location attributes (`city`, `locality`, `landmark`, `state`, `country`, `parking_entrance_description`, `latitude`, `longitude`, `location_confirmed`) while hiding `street_address`, `building_name`, `pincode`, and owner contact PII.
-- **`public.calculate_distance_km(lat1, lon1, lat2, lon2)`**: Pure SQL Haversine distance utility returning kilometers (`NULL` if any coordinate is missing).
-- **`public.search_nearby_listings(search_lat, search_lng, radius_km, target_city, target_locality, limit_count)`**: PostGIS `ST_DWithin` / `ST_Distance` query prepared for Structure 08/09 across Delhi NCR (`Nehru Place`, `Delhi`, `Gurugram`, `Noida`, `Faridabad`, `Ghaziabad`, and wider localities).
-
----
-
-## Key Indexes
-
-- Foreign-key & lookup indexes on `user_id`, `owner_user_id`, `property_id`, `listing_id`, `driver_user_id`, `booking_status`, and `created_at DESC`.
-- Case-insensitive NCR search indexes on `LOWER(parking_properties.city)`, `LOWER(parking_properties.locality)`, and `LOWER(business_enquiries.city)`.
-- Partial B-tree index `(latitude, longitude)` and PostGIS `GIST (location_point)` spatial index on `parking_properties`.
-- Partial unique indexes enforcing single default vehicle per user (`idx_vehicles_one_default_per_user`) and single active rate per `(listing_id, vehicle_category, pricing_unit)` (`idx_parking_pricing_active_unique`).
+- `public.public_parking_discovery` (`0013`): Projects active `parking_listings` + non-sensitive `parking_properties` fields (omitting `street_address`, `building_name`, `pincode`, owner contact PII), plus aggregated `facilities`, `has_ev_charging`, `ev_charger_count`, `available_ev_charger_count`, `max_ev_power_kw`, `ev_connector_types`, `hourly_base_rate`, `daily_base_rate`, and `currency`.
+- `public.search_nearby_listings(...)` (`0013`): PostGIS spatial radius filter (`ST_DWithin` / `ST_Distance`) with optional `require_ev_charging` and `require_available_ev_charger` filters.
+- `public.get_peak_simultaneous_occupancy(...)` (`0011`): Sweep-line event calculation (`-1` departures processed before `+1` arrivals) combining active bookings and unexpired holds across both assigned bays and pooled capacity.
+- `public.calculate_booking_quote(...)` (`0011`): Authoritative `NUMERIC(10, 2)` server-side quote engine resolving listing pricing, demand multiplier, discounts, commission rules, operator settlement agreements, and GST/taxes.
+- `public.create_atomic_booking(...)` (`0011`): `SECURITY DEFINER` RPC pinning `search_path = pg_catalog, public`, deriving caller identity strictly from `auth.uid()`, ignoring client-supplied monetary totals, validating space/vehicle ownership, schedules, blocked dates, and peak simultaneous occupancy, and inserting `awaiting_payment` / `pending` records.
+- `public.cancel_user_booking(...)` (`0011`) & `public.expire_stale_bookings_and_holds()` (`0011`): Atomic booking cancellation/release and `service_role`-only stale hold/checkout expiration.
+- `public.process_payment_webhook_event(...)` (`0012`): `service_role`-only atomic webhook verification, replay deduplication, amount/currency validation, and payment/booking/hold state transition processor.

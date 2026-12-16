@@ -1,6 +1,6 @@
 /**
- * SPOTZA PostgreSQL & Supabase Typed Schema Definitions (Structure 06).
- * Matches `supabase/migrations/0001_initial_schema.sql` and `0002_rls_policies.sql`.
+ * SPOTZA PostgreSQL & Supabase Typed Schema Definitions.
+ * Matches `supabase/migrations/0001_initial_schema.sql` through `0013_ev_charging_architecture_and_discovery.sql`.
  *
  * All table row/insert/update definitions use TypeScript `type` aliases so they
  * structurally satisfy `@supabase/supabase-js` `GenericTable` without `any`.
@@ -46,24 +46,105 @@ export type DbFacilityType =
   | 'accessible_parking'
   | 'controlled_entry';
 
-export type DbPricingUnit = 'hourly' | 'daily' | 'monthly';
+export type DbPricingUnit = 'hourly' | 'daily' | 'weekly' | 'monthly';
+
+export type DbDurationMode = 'hourly' | 'daily' | 'weekly' | 'monthly' | 'custom';
 
 export type DbBookingStatus =
   | 'pending'
+  | 'awaiting_payment'
   | 'confirmed'
   | 'active'
   | 'completed'
   | 'cancelled'
-  | 'expired';
+  | 'expired'
+  | 'payment_failed';
 
 export type DbEnquiryStatus = 'new' | 'reviewing' | 'contacted' | 'archived';
 
 export type DbPaymentStatus =
   | 'pending'
-  | 'paid'
+  | 'processing'
+  | 'succeeded'
+  | 'captured'
   | 'failed'
+  | 'expired'
+  | 'refund_pending'
   | 'refunded'
-  | 'cash_due';
+  | 'cash_pending'
+  | 'cash_collected'
+  | 'unpaid'
+  | 'authorized';
+
+export type DbPaymentSubStatus =
+  | 'pending'
+  | 'processing'
+  | 'verified'
+  | 'failed'
+  | 'cash_pending'
+  | 'cash_collected';
+
+export type DbGatewayProvider =
+  | 'provider_pending'
+  | 'razorpay'
+  | 'stripe'
+  | 'custom_partner'
+  | 'demo_test_gateway';
+
+export type DbCommissionPayer =
+  | 'driver'
+  | 'owner'
+  | 'split'
+  | 'unassigned_config';
+
+export type DbSettlementModel =
+  | 'platform_managed'
+  | 'partner_gateway_direct'
+  | 'hybrid_split';
+
+export type DbHoldStatus = 'active' | 'converted' | 'released' | 'expired';
+
+export type DbEvChargerType = 'ac' | 'dc';
+
+export type DbEvConnectorType =
+  | 'type_2'
+  | 'ccs2'
+  | 'chademo'
+  | 'bharat_ac_001'
+  | 'bharat_dc_001'
+  | 'wall_socket_15a'
+  | 'gb_t';
+
+export type DbEvOperationalStatus =
+  | 'operational'
+  | 'maintenance'
+  | 'offline'
+  | 'inactive';
+
+export type DbEvAvailabilityStatus =
+  | 'available'
+  | 'reserved'
+  | 'in_use'
+  | 'unavailable';
+
+export type DbEvHardwareIntegrationStatus =
+  | 'unconnected_manual'
+  | 'ocpp_planned'
+  | 'ocpp_connected';
+
+export type DbEvBillingMode =
+  | 'per_kwh'
+  | 'per_hour'
+  | 'flat_session'
+  | 'included_in_parking';
+
+export type DbEvSessionStatus =
+  | 'reserved'
+  | 'awaiting_plug_in'
+  | 'charging'
+  | 'completed'
+  | 'cancelled'
+  | 'unavailable';
 
 export type ProfileRow = {
   id: string;
@@ -396,6 +477,19 @@ export type SavedParkingInsert = {
   listing_id: string;
 };
 
+export type BookingHoldRow = {
+  id: string;
+  listing_id: string;
+  parking_space_id: string | null;
+  driver_user_id: string;
+  booking_id: string | null;
+  start_datetime: string;
+  end_datetime: string;
+  hold_status: DbHoldStatus;
+  expires_at: string;
+  created_at: string;
+};
+
 export type BookingRow = {
   id: string;
   booking_reference: string;
@@ -403,18 +497,25 @@ export type BookingRow = {
   listing_id: string;
   parking_space_id: string | null;
   vehicle_id: string | null;
+  ev_charger_id: string | null;
+  requires_ev_charging: boolean;
   start_datetime: string;
   end_datetime: string;
   vehicle_category: DbVehicleType;
-  booking_duration_mode: DbPricingUnit;
+  booking_duration_mode: DbDurationMode;
   base_amount: number;
+  ev_charging_amount: number;
   service_fee_amount: number;
   tax_amount: number;
   total_amount: number;
   currency: string;
   booking_status: DbBookingStatus;
   payment_status: DbPaymentStatus;
+  payment_sub_status: DbPaymentSubStatus;
+  refund_status: string;
   payment_method: string | null;
+  cancellation_reason: string | null;
+  expires_at: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -426,30 +527,317 @@ export type BookingInsert = {
   listing_id: string;
   parking_space_id?: string | null;
   vehicle_id?: string | null;
+  ev_charger_id?: string | null;
+  requires_ev_charging?: boolean;
   start_datetime: string;
   end_datetime: string;
   vehicle_category: DbVehicleType;
-  booking_duration_mode?: DbPricingUnit;
+  booking_duration_mode?: DbDurationMode;
   base_amount: number;
+  ev_charging_amount?: number;
   service_fee_amount?: number;
   tax_amount?: number;
   total_amount: number;
   currency?: string;
   booking_status?: DbBookingStatus;
   payment_status?: DbPaymentStatus;
+  payment_sub_status?: DbPaymentSubStatus;
   payment_method?: string | null;
+  expires_at?: string | null;
 };
 
 export type BookingUpdate = {
   booking_status?: DbBookingStatus;
   payment_status?: DbPaymentStatus;
+  payment_sub_status?: DbPaymentSubStatus;
   payment_method?: string | null;
+  cancellation_reason?: string | null;
+  expires_at?: string | null;
+};
+
+export type PaymentRow = {
+  id: string;
+  booking_id: string;
+  driver_user_id: string;
+  gateway_provider: DbGatewayProvider;
+  order_id: string;
+  payment_id: string | null;
+  amount: number;
+  currency: string;
+  status: DbPaymentStatus;
+  payment_method: string | null;
+  metadata: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+};
+
+export type PaymentTransactionRow = {
+  id: string;
+  payment_id: string;
+  booking_id: string;
+  webhook_event_id: string | null;
+  provider: string;
+  provider_reference: string | null;
+  previous_status: string | null;
+  new_status: string;
+  amount: number;
+  currency: string;
+  notes: string | null;
+  metadata: Record<string, unknown>;
+  created_at: string;
+};
+
+export type PaymentWebhookEventRow = {
+  id: string;
+  provider: 'razorpay' | 'stripe' | 'custom_partner';
+  event_id: string;
+  event_type: string;
+  order_id: string | null;
+  provider_payment_id: string | null;
+  signature_verified: boolean;
+  payload_sha256: string;
+  processing_status:
+    | 'received'
+    | 'processed'
+    | 'ignored_duplicate'
+    | 'rejected_signature'
+    | 'rejected_mismatch'
+    | 'failed';
+  error_reason: string | null;
+  raw_payload: Record<string, unknown>;
+  processed_at: string | null;
+  created_at: string;
+};
+
+export type RefundRow = {
+  id: string;
+  booking_id: string;
+  payment_id: string | null;
+  amount: number;
+  currency: string;
+  reason: string | null;
+  refund_status: 'requested' | 'processing' | 'completed' | 'failed';
+  gateway_refund_id: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type CommissionRuleRow = {
+  id: string;
+  rule_name: string;
+  description: string;
+  is_active: boolean;
+  priority: number;
+  city: string | null;
+  locality: string | null;
+  facility_type: DbFacilityType | null;
+  vehicle_category: DbVehicleType | null;
+  listing_id: string | null;
+  business_profile_id: string | null;
+  commission_percent: number;
+  flat_fee: number;
+  commission_payer: DbCommissionPayer;
+  driver_share_percent: number;
+  owner_share_percent: number;
+  demand_multiplier: number;
+  tax_percent: number;
+  discount_percent: number;
+  currency: string;
+  effective_from: string;
+  effective_until: string | null;
+  updated_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type OperatorCommissionAgreementRow = {
+  id: string;
+  owner_user_id: string;
+  business_profile_id: string | null;
+  settlement_model: DbSettlementModel;
+  external_payment_partner: string | null;
+  agreed_commission_percent: number | null;
+  commission_payer: DbCommissionPayer | null;
+  contract_reference: string | null;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type BookingFinancialBreakdownRow = {
+  id: string;
+  booking_id: string;
+  commission_rule_id: string | null;
+  operator_agreement_id: string | null;
+  settlement_model: DbSettlementModel;
+  commission_payer: DbCommissionPayer;
+  commission_percent: number;
+  demand_multiplier: number;
+  base_parking_amount: number;
+  ev_charging_amount: number;
+  discount_amount: number;
+  commission_pool_amount: number;
+  driver_fee_amount: number;
+  owner_commission_amount: number;
+  tax_amount: number;
+  gross_total_amount: number;
+  net_owner_payout_amount: number;
+  currency: string;
+  created_at: string;
+};
+
+export type PayoutAccountRow = {
+  id: string;
+  owner_user_id: string;
+  business_profile_id: string | null;
+  account_holder_name: string;
+  account_type: 'bank_account' | 'upi';
+  bank_name: string | null;
+  account_number_masked: string | null;
+  ifsc_code: string | null;
+  upi_id: string | null;
+  verification_status: 'pending' | 'verified' | 'rejected';
+  is_default: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type PayoutRequestRow = {
+  id: string;
+  owner_user_id: string;
+  business_profile_id: string | null;
+  payout_account_id: string;
+  requested_amount: number;
+  platform_commission_deducted: number;
+  net_payout_amount: number;
+  currency: string;
+  payout_status: 'requested' | 'under_review' | 'processing' | 'successful' | 'failed';
+  gateway_transfer_ref: string | null;
+  failure_reason: string | null;
+  requested_at: string;
+  completed_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type CashCollectionLedgerRow = {
+  id: string;
+  booking_id: string;
+  owner_user_id: string;
+  cash_expected_amount: number;
+  cash_collected_amount: number;
+  commission_due_amount: number;
+  collection_status: 'pending' | 'collected_by_host' | 'settled' | 'disputed';
+  marked_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type EvChargerRow = {
+  id: string;
+  listing_id: string;
+  parking_space_id: string | null;
+  charger_identifier: string;
+  charger_type: DbEvChargerType;
+  connector_type: DbEvConnectorType;
+  max_power_kw: number;
+  connector_count: number;
+  operational_status: DbEvOperationalStatus;
+  availability_status: DbEvAvailabilityStatus;
+  hardware_integration_status: DbEvHardwareIntegrationStatus;
+  last_status_updated_at: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type EvChargerInsert = {
+  id?: string;
+  listing_id: string;
+  parking_space_id?: string | null;
+  charger_identifier: string;
+  charger_type: DbEvChargerType;
+  connector_type: DbEvConnectorType;
+  max_power_kw: number;
+  connector_count?: number;
+  operational_status?: DbEvOperationalStatus;
+  availability_status?: DbEvAvailabilityStatus;
+  hardware_integration_status?: DbEvHardwareIntegrationStatus;
+};
+
+export type EvChargerUpdate = {
+  parking_space_id?: string | null;
+  charger_identifier?: string;
+  charger_type?: DbEvChargerType;
+  connector_type?: DbEvConnectorType;
+  max_power_kw?: number;
+  connector_count?: number;
+  operational_status?: DbEvOperationalStatus;
+  availability_status?: DbEvAvailabilityStatus;
+};
+
+export type EvChargingTariffRow = {
+  id: string;
+  listing_id: string;
+  ev_charger_id: string | null;
+  billing_mode: DbEvBillingMode;
+  rate_amount: number;
+  currency: string;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type EvChargingSessionRow = {
+  id: string;
+  booking_id: string;
+  listing_id: string;
+  ev_charger_id: string;
+  session_status: DbEvSessionStatus;
+  reserved_start: string;
+  reserved_end: string;
+  estimated_kwh: number | null;
+  meter_delivered_kwh: number | null;
+  charging_amount: number;
+  currency: string;
+  external_session_ref: string | null;
+  created_at: string;
+  updated_at: string;
 };
 
 export type CreateAtomicBookingResultRow = {
   booking_id: string | null;
   booking_reference: string | null;
   booking_status: string;
+  error_code: string | null;
+  error_message: string | null;
+};
+
+export type CalculateBookingQuoteResultRow = {
+  ok: boolean;
+  error_code: string | null;
+  error_message: string | null;
+  currency: string;
+  duration_hours: number;
+  base_amount: number;
+  ev_charging_amount: number;
+  discount_amount: number;
+  commission_pool_amount: number;
+  driver_fee_amount: number;
+  owner_commission_amount: number;
+  tax_amount: number;
+  total_amount: number;
+  net_owner_payout_amount: number;
+  commission_percent: number;
+  commission_payer: DbCommissionPayer;
+  settlement_model: DbSettlementModel;
+  commission_rule_id: string | null;
+  operator_agreement_id: string | null;
+};
+
+export type CancelUserBookingResultRow = {
+  ok: boolean;
+  booking_status: string | null;
+  payment_status: string | null;
   error_code: string | null;
   error_message: string | null;
 };
@@ -536,6 +924,15 @@ export type PublicParkingDiscoveryRow = {
   longitude: number | null;
   location_confirmed: boolean;
   created_at: string;
+  facilities: string[];
+  has_ev_charging: boolean;
+  ev_charger_count: number;
+  available_ev_charger_count: number;
+  max_ev_power_kw: number | null;
+  ev_connector_types: string[];
+  hourly_base_rate: number | null;
+  daily_base_rate: number | null;
+  currency: string;
 };
 
 export type NearbyListingResultRow = {
@@ -557,6 +954,15 @@ export type NearbyListingResultRow = {
   longitude: number | null;
   location_confirmed: boolean;
   distance_km: number | null;
+  facilities: string[];
+  has_ev_charging: boolean;
+  ev_charger_count: number;
+  available_ev_charger_count: number;
+  max_ev_power_kw: number | null;
+  ev_connector_types: string[];
+  hourly_base_rate: number | null;
+  daily_base_rate: number | null;
+  currency: string;
 };
 
 export type Database = {
@@ -643,10 +1049,94 @@ export type Database = {
         Update: Record<string, never>;
         Relationships: [];
       };
+      booking_holds: {
+        Row: BookingHoldRow;
+        Insert: Partial<BookingHoldRow>;
+        Update: Partial<BookingHoldRow>;
+        Relationships: [];
+      };
       bookings: {
         Row: BookingRow;
         Insert: BookingInsert;
         Update: BookingUpdate;
+        Relationships: [];
+      };
+      payments: {
+        Row: PaymentRow;
+        Insert: Partial<PaymentRow>;
+        Update: Partial<PaymentRow>;
+        Relationships: [];
+      };
+      payment_webhook_events: {
+        Row: PaymentWebhookEventRow;
+        Insert: Partial<PaymentWebhookEventRow>;
+        Update: Partial<PaymentWebhookEventRow>;
+        Relationships: [];
+      };
+      payment_transactions: {
+        Row: PaymentTransactionRow;
+        Insert: Partial<PaymentTransactionRow>;
+        Update: Record<string, never>;
+        Relationships: [];
+      };
+      refunds: {
+        Row: RefundRow;
+        Insert: Partial<RefundRow>;
+        Update: Partial<RefundRow>;
+        Relationships: [];
+      };
+      commission_rules: {
+        Row: CommissionRuleRow;
+        Insert: Partial<CommissionRuleRow>;
+        Update: Partial<CommissionRuleRow>;
+        Relationships: [];
+      };
+      operator_commission_agreements: {
+        Row: OperatorCommissionAgreementRow;
+        Insert: Partial<OperatorCommissionAgreementRow>;
+        Update: Partial<OperatorCommissionAgreementRow>;
+        Relationships: [];
+      };
+      booking_financial_breakdowns: {
+        Row: BookingFinancialBreakdownRow;
+        Insert: Partial<BookingFinancialBreakdownRow>;
+        Update: Record<string, never>;
+        Relationships: [];
+      };
+      payout_accounts: {
+        Row: PayoutAccountRow;
+        Insert: Partial<PayoutAccountRow>;
+        Update: Partial<PayoutAccountRow>;
+        Relationships: [];
+      };
+      payout_requests: {
+        Row: PayoutRequestRow;
+        Insert: Partial<PayoutRequestRow>;
+        Update: Partial<PayoutRequestRow>;
+        Relationships: [];
+      };
+      cash_collection_ledger: {
+        Row: CashCollectionLedgerRow;
+        Insert: Partial<CashCollectionLedgerRow>;
+        Update: Partial<CashCollectionLedgerRow>;
+        Relationships: [];
+      };
+      ev_chargers: {
+        Row: EvChargerRow;
+        Insert: EvChargerInsert;
+        Update: EvChargerUpdate;
+        Relationships: [];
+      };
+      ev_charging_tariffs: {
+        Row: EvChargingTariffRow;
+        Insert: Partial<EvChargingTariffRow>;
+        Update: Partial<EvChargingTariffRow>;
+        Relationships: [];
+      };
+      ev_charging_sessions: {
+        Row: EvChargingSessionRow;
+        Insert: Partial<EvChargingSessionRow>;
+        Update: Partial<EvChargingSessionRow>;
         Relationships: [];
       };
       business_enquiries: {
@@ -703,6 +1193,8 @@ export type Database = {
           target_city?: string | null;
           target_locality?: string | null;
           limit_count?: number;
+          require_ev_charging?: boolean;
+          require_available_ev_charger?: boolean;
         };
         Returns: NearbyListingResultRow[];
       };
@@ -711,6 +1203,26 @@ export type Database = {
           target_feature_key: string;
         };
         Returns: boolean;
+      };
+      get_peak_simultaneous_occupancy: {
+        Args: {
+          p_listing_id: string;
+          p_start_datetime: string;
+          p_end_datetime: string;
+          p_exclude_booking_id?: string | null;
+        };
+        Returns: number;
+      };
+      calculate_booking_quote: {
+        Args: {
+          p_listing_id: string;
+          p_vehicle_category: string;
+          p_duration_mode: string;
+          p_start_datetime: string;
+          p_end_datetime: string;
+          p_ev_charging_amount?: number;
+        };
+        Returns: CalculateBookingQuoteResultRow[];
       };
       create_atomic_booking: {
         Args: {
@@ -729,6 +1241,13 @@ export type Database = {
           p_booking_reference: string;
         };
         Returns: CreateAtomicBookingResultRow[];
+      };
+      cancel_user_booking: {
+        Args: {
+          p_booking_id: string;
+          p_reason?: string | null;
+        };
+        Returns: CancelUserBookingResultRow[];
       };
     };
   };

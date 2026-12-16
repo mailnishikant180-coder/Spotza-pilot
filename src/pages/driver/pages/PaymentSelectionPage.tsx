@@ -126,9 +126,7 @@ function mapVehicleCategoryToDb(category: VehicleCategory): string {
 
 function mapDurationModeToDb(
   mode: BookingDurationMode
-): 'hourly' | 'daily' | 'monthly' {
-  if (mode === 'weekly') return 'daily';
-  if (mode === 'custom') return 'hourly';
+): 'hourly' | 'daily' | 'weekly' | 'monthly' | 'custom' {
   return mode;
 }
 
@@ -256,7 +254,6 @@ export function PaymentSelectionPage() {
         ).toISOString();
 
         const res = await bookingService.createAtomicBooking({
-          driverUserId: authUser.id,
           listingId: space.id,
           parkingSpaceId: null,
           vehicleId: navState?.vehicleId ?? null,
@@ -264,10 +261,6 @@ export function PaymentSelectionPage() {
           endDatetime: endIso,
           vehicleCategory: mapVehicleCategoryToDb(vehicleCategory),
           durationMode: mapDurationModeToDb(durationMode),
-          baseAmount,
-          serviceFeeAmount: serviceFee,
-          taxAmount,
-          totalAmount: totalPayable,
           bookingReference: bookingRef,
         });
 

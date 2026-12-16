@@ -13,5 +13,9 @@ export * from './saved-parking/savedParkingService';
 export * from './storage/storageService';
 export * from './enquiries/enquiryService';
 export * from './bookings/bookingService';
+export * from './pricing/pricingEngine';
+export * from './payments/paymentLifecycle';
+export * from './payments/webhookProcessor';
+export * from './commission/commissionService';
+export * from './ev/evChargerService';
 export * from './locationService';
-
