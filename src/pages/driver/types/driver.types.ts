@@ -34,11 +34,21 @@ export interface DemoVehicle {
   isDefault: boolean;
 }
 
+import type { Coordinates } from '@/src/types/location';
+
 export interface DemoParkingSpace {
   id: string;
   name: string;
   area: string;
+  locality: string;
+  city: string;
+  state: string;
+  country: string;
+  pincode: string;
+  landmark?: string;
+  entranceDescription?: string;
   address: string;
+  coordinates: Coordinates;
   hourlyRate: number;
   dailyCap: number;
   monthlyRate?: number;
@@ -56,6 +66,7 @@ export interface DemoParkingSpace {
   ownerPlaceholderRole: string;
   imageUrl: string;
   description: string;
+  isDemoData: true;
 }
 
 export interface PopularDemoLocation {

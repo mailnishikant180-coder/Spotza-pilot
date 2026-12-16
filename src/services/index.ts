@@ -12,3 +12,4 @@ export * from './availability/availabilityService';
 export * from './saved-parking/savedParkingService';
 export * from './storage/storageService';
 export * from './enquiries/enquiryService';
+export * from './locationService';

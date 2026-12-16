@@ -1,3 +1,9 @@
+import {
+  calculateHaversineDistanceMeters,
+  formatDistance,
+  isValidCoordinates,
+} from '@/src/services/locationService';
+import type { Coordinates } from '@/src/types/location';
 import type {
   BookingDurationMode,
   DemoAvailabilityStatus,
@@ -11,21 +17,52 @@ const AVAILABILITY_RANK: Record<DemoAvailabilityStatus, number> = {
   full: 2,
 };
 
+export interface EnrichedParkingSpace extends DemoParkingSpace {
+  computedDistanceMeters: number | null;
+  computedDistanceKm: number;
+  distanceLabel: string;
+}
+
 /**
- * Pure client-side filtering and sorting helper for demo parking listings.
+ * Pure client-side filtering and sorting helper for parking listings.
+ * When `originCoordinates` is provided, computes straight-line Haversine
+ * distances dynamically in metres/kilometres and sorts/filters by distance.
  */
 export function filterAndSortParkingSpaces(
   spaces: readonly DemoParkingSpace[],
   locationQuery: string,
-  filters: ParkingFilterCriteria
-): DemoParkingSpace[] {
+  filters: ParkingFilterCriteria,
+  originCoordinates?: Coordinates | null
+): EnrichedParkingSpace[] {
   const normalizedQuery = locationQuery.trim().toLowerCase();
+  const hasOrigin = isValidCoordinates(originCoordinates);
 
-  const filtered = spaces.filter((space) => {
+  const enriched: EnrichedParkingSpace[] = spaces.map((space) => {
+    const meters = hasOrigin
+      ? calculateHaversineDistanceMeters(originCoordinates, space.coordinates)
+      : Math.round(space.distanceKm * 1000);
+
+    const effectiveMeters =
+      typeof meters === 'number' ? meters : Math.round(space.distanceKm * 1000);
+    const effectiveKm = Number((effectiveMeters / 1000).toFixed(2));
+
+    return {
+      ...space,
+      computedDistanceMeters: meters,
+      computedDistanceKm: effectiveKm,
+      distanceLabel: formatDistance(effectiveMeters),
+    };
+  });
+
+  const filtered = enriched.filter((space) => {
     if (normalizedQuery) {
       const matchesLocation =
         space.name.toLowerCase().includes(normalizedQuery) ||
         space.area.toLowerCase().includes(normalizedQuery) ||
+        space.locality.toLowerCase().includes(normalizedQuery) ||
+        space.city.toLowerCase().includes(normalizedQuery) ||
+        (space.landmark?.toLowerCase().includes(normalizedQuery) ?? false) ||
+        space.pincode.includes(normalizedQuery) ||
         space.address.toLowerCase().includes(normalizedQuery) ||
         space.parkingType.toLowerCase().includes(normalizedQuery);
 
@@ -46,11 +83,13 @@ export function filterAndSortParkingSpaces(
       return false;
     }
 
-    if (
-      filters.radiusKm !== null &&
-      space.distanceKm > filters.radiusKm
-    ) {
-      return false;
+    if (filters.radiusKm !== null) {
+      if (space.computedDistanceMeters === null) {
+        return false;
+      }
+      if (space.computedDistanceKm > filters.radiusKm) {
+        return false;
+      }
     }
 
     if (
@@ -95,14 +134,23 @@ export function filterAndSortParkingSpaces(
       sorted.sort((a, b) => b.hourlyRate - a.hourlyRate);
       break;
     case 'distance-asc':
-      sorted.sort((a, b) => a.distanceKm - b.distanceKm);
+      sorted.sort((a, b) => {
+        if (a.computedDistanceMeters === null && b.computedDistanceMeters === null) {
+          return 0;
+        }
+        if (a.computedDistanceMeters === null) return 1;
+        if (b.computedDistanceMeters === null) return -1;
+        return a.computedDistanceMeters - b.computedDistanceMeters;
+      });
       break;
     case 'availability':
       sorted.sort((a, b) => {
         const rankDiff =
           AVAILABILITY_RANK[a.availabilityStatus] -
           AVAILABILITY_RANK[b.availabilityStatus];
-        return rankDiff !== 0 ? rankDiff : a.distanceKm - b.distanceKm;
+        return rankDiff !== 0
+          ? rankDiff
+          : a.computedDistanceKm - b.computedDistanceKm;
       });
       break;
     case 'recommended':

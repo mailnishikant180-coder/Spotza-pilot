@@ -6,6 +6,16 @@ import type {
   GpsCaptureError,
   ReverseGeocodeResult,
 } from '@/src/types';
+import {
+  calculateHaversineDistanceKm,
+  isValidCoordinates,
+} from './location/distanceService';
+import { reverseGeocodeWithGate } from './location/geocodingService';
+
+export * from './location/distanceService';
+export * from './location/directionsService';
+export * from './location/geocodingService';
+export * from './location/mapProviderService';
 
 export const INACCURATE_THRESHOLD_METERS = 250;
 export const HIGH_ACCURACY_THRESHOLD_METERS = 50;
@@ -48,10 +58,23 @@ export function captureOneTimeGpsLocation(
 
     navigator.geolocation.getCurrentPosition(
       (position) => {
-        resolve({
+        const coords = {
           latitude: position.coords.latitude,
           longitude: position.coords.longitude,
-          accuracyMeters: Math.round(position.coords.accuracy),
+        };
+        if (!isValidCoordinates(coords)) {
+          reject({
+            status: 'unavailable',
+            message:
+              'Received invalid GPS coordinates from browser. Please enter your location manually.',
+          } satisfies GpsCaptureError);
+          return;
+        }
+
+        resolve({
+          latitude: coords.latitude,
+          longitude: coords.longitude,
+          accuracyMeters: Math.max(0, Math.round(position.coords.accuracy)),
           capturedAt: position.timestamp || Date.now(),
         });
       },
@@ -91,9 +114,8 @@ export function captureOneTimeGpsLocation(
 }
 
 /**
- * Future-ready reverse geocoding adapter.
- * Only calls a configured public endpoint (VITE_GEOCODING_ENDPOINT).
- * Never hardcodes API keys or fabricates street addresses.
+ * Provider-gated reverse geocoding adapter preserved for existing callers.
+ * Respects `paid_geocoding_api` admin feature controls when flags are supplied.
  */
 export const geocodingService: GeocodingServiceAdapter = {
   isConfigured: Boolean(env.geocodingEndpoint),
@@ -102,50 +124,13 @@ export const geocodingService: GeocodingServiceAdapter = {
     latitude: number,
     longitude: number
   ): Promise<ReverseGeocodeResult | null> {
-    if (!env.geocodingEndpoint) {
-      return null;
-    }
-
-    try {
-      const url = new URL(env.geocodingEndpoint, window.location.origin);
-      url.searchParams.set('lat', String(latitude));
-      url.searchParams.set('lng', String(longitude));
-
-      const response = await fetch(url.toString(), {
-        method: 'GET',
-        signal: AbortSignal.timeout(5000),
-      });
-
-      if (!response.ok) {
-        return null;
-      }
-
-      const data = (await response.json()) as {
-        formattedAddress?: unknown;
-        locality?: unknown;
-        provider?: unknown;
-      };
-
-      if (typeof data.formattedAddress !== 'string' || !data.formattedAddress.trim()) {
-        return null;
-      }
-
-      return {
-        formattedAddress: data.formattedAddress.trim(),
-        locality: typeof data.locality === 'string' ? data.locality.trim() : undefined,
-        provider:
-          typeof data.provider === 'string'
-            ? data.provider.trim()
-            : 'configured-service',
-      };
-    } catch {
-      return null;
-    }
+    const outcome = await reverseGeocodeWithGate({ latitude, longitude });
+    return outcome.ok ? outcome.data : null;
   },
 };
 
 /**
- * Haversine distance utility prepared for future coordinate-based parking search.
+ * Haversine distance utility preserved for existing Structure 03 callers.
  */
 export function calculateDistanceKm(
   fromLat: number,
@@ -153,16 +138,10 @@ export function calculateDistanceKm(
   toLat: number,
   toLng: number
 ): number {
-  const toRad = (deg: number) => (deg * Math.PI) / 180;
-  const earthRadiusKm = 6371;
-  const dLat = toRad(toLat - fromLat);
-  const dLng = toRad(toLng - fromLng);
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(toRad(fromLat)) *
-      Math.cos(toRad(toLat)) *
-      Math.sin(dLng / 2) *
-      Math.sin(dLng / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return Number((earthRadiusKm * c).toFixed(2));
+  return (
+    calculateHaversineDistanceKm(
+      { latitude: fromLat, longitude: fromLng },
+      { latitude: toLat, longitude: toLng }
+    ) ?? 0
+  );
 }

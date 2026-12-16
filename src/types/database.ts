@@ -26,7 +26,7 @@ export type DbBusinessStatus =
   | 'suspended'
   | 'inactive';
 
-export type DbLocationSource = 'manual' | 'gps';
+export type DbLocationSource = 'manual' | 'gps' | 'map_pin';
 
 export type DbListingStatus = 'draft' | 'active' | 'paused' | 'unavailable';
 
@@ -610,8 +610,19 @@ export type Database = {
       };
       platform_settings: {
         Row: PlatformSettingRow;
-        Insert: Record<string, never>;
-        Update: Record<string, never>;
+        Insert: {
+          setting_key: string;
+          setting_value: Record<string, unknown>;
+          description?: string | null;
+          is_public?: boolean;
+          updated_by?: string | null;
+        };
+        Update: {
+          setting_value?: Record<string, unknown>;
+          description?: string | null;
+          is_public?: boolean;
+          updated_by?: string | null;
+        };
         Relationships: [];
       };
       feature_flags: {

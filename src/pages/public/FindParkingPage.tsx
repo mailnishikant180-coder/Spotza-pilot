@@ -37,6 +37,9 @@ export function FindParkingPage() {
   const navigate = useNavigate();
   const {
     driverLocation,
+    selectedOrigin,
+    selectedOriginLabel,
+    selectMapOrigin,
     searchCriteria,
     updateSearchCriteria,
     activateNearbySearch,
@@ -71,8 +74,11 @@ export function FindParkingPage() {
 
         <DriverLocationControl
           driverLocation={driverLocation}
-          onConfirmForNearby={(confirmedLabel) => {
-            activateNearbySearch(confirmedLabel);
+          selectedOrigin={selectedOrigin}
+          selectedOriginLabel={selectedOriginLabel}
+          onSelectMapPoint={selectMapOrigin}
+          onConfirmForNearby={(confirmedLabel, coords) => {
+            activateNearbySearch(confirmedLabel, coords);
             navigate(DRIVER_ROUTES.SEARCH);
           }}
         />

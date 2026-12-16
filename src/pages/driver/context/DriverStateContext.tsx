@@ -2,15 +2,24 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useState,
   type ReactNode,
 } from 'react';
+import { useAuth } from '@/src/app/AuthContext';
 import { ToastContainer, type ToastData, type ToastVariant } from '@/src/components';
+import { NEHRU_PLACE_CENTER } from '@/src/data/ncrLocations';
 import {
   useDriverLocation,
   type UseDriverLocationResult,
 } from '@/src/hooks/useDriverLocation';
+import {
+  getPublicParkingListings,
+  isValidCoordinates,
+} from '@/src/services';
+import type { PublicParkingDiscoveryRow } from '@/src/types/database';
+import type { Coordinates, DelhiNcrLocalityPreset } from '@/src/types/location';
 import {
   DEMO_PARKING_SPACES,
   INITIAL_DEMO_BOOKINGS,
@@ -51,8 +60,19 @@ export interface DemoBookingPreviewPayload {
 
 interface DriverStateContextValue {
   parkingSpaces: readonly DemoParkingSpace[];
+  liveConfirmedListings: readonly PublicParkingDiscoveryRow[];
+  isLoadingLiveListings: boolean;
+  refreshLiveListings: () => Promise<void>;
   driverLocation: UseDriverLocationResult;
-  activateNearbySearch: (manualAreaOverride?: string) => void;
+  selectedOrigin: Coordinates | null;
+  selectedOriginLabel: string;
+  selectMapOrigin: (coords: Coordinates, label?: string) => void;
+  selectNcrPreset: (preset: DelhiNcrLocalityPreset) => void;
+  clearSelectedOrigin: () => void;
+  activateNearbySearch: (
+    manualAreaOverride?: string,
+    overrideCoords?: Coordinates | null
+  ) => void;
   searchCriteria: DriverSearchCriteria;
   updateSearchCriteria: (patch: Partial<DriverSearchCriteria>) => void;
   filterCriteria: ParkingFilterCriteria;
@@ -100,7 +120,17 @@ function getTodayIsoDate(): string {
 const DriverStateContext = createContext<DriverStateContextValue | null>(null);
 
 export function DriverStateProvider({ children }: { children: ReactNode }) {
+  const { isLiveBackend } = useAuth();
   const driverLocation = useDriverLocation();
+
+  const [liveConfirmedListings, setLiveConfirmedListings] = useState<
+    readonly PublicParkingDiscoveryRow[]
+  >([]);
+  const [isLoadingLiveListings, setIsLoadingLiveListings] = useState(false);
+
+  const [customOrigin, setCustomOrigin] = useState<Coordinates | null>(null);
+  const [customOriginLabel, setCustomOriginLabel] = useState('');
+
   const [vehicles, setVehicles] = useState<DemoVehicle[]>(() => [
     ...INITIAL_DEMO_VEHICLES,
   ]);
@@ -129,6 +159,23 @@ export function DriverStateProvider({ children }: { children: ReactNode }) {
   const [filterCriteria, setFilterCriteria] =
     useState<ParkingFilterCriteria>(DEFAULT_FILTERS);
 
+  const refreshLiveListings = useCallback(async () => {
+    if (!isLiveBackend) {
+      setLiveConfirmedListings([]);
+      return;
+    }
+    setIsLoadingLiveListings(true);
+    const res = await getPublicParkingListings({ limit: 50 });
+    setIsLoadingLiveListings(false);
+    if (res.ok) {
+      setLiveConfirmedListings(res.data);
+    }
+  }, [isLiveBackend]);
+
+  useEffect(() => {
+    void refreshLiveListings();
+  }, [refreshLiveListings]);
+
   const notify = useCallback(
     (variant: ToastVariant, title: string, message: string) => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -140,6 +187,61 @@ export function DriverStateProvider({ children }: { children: ReactNode }) {
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((item) => item.id !== id));
   }, []);
+
+  const selectedOrigin = useMemo<Coordinates | null>(() => {
+    if (isValidCoordinates(driverLocation.coordinates)) {
+      return driverLocation.coordinates;
+    }
+    if (isValidCoordinates(customOrigin)) {
+      return customOrigin;
+    }
+    return null;
+  }, [customOrigin, driverLocation.coordinates]);
+
+  const selectedOriginLabel = useMemo(() => {
+    if (driverLocation.confirmedLabel) return driverLocation.confirmedLabel;
+    if (driverLocation.coordinates) {
+      return `GPS (${driverLocation.coordinates.latitude.toFixed(4)}, ${driverLocation.coordinates.longitude.toFixed(4)})`;
+    }
+    if (customOriginLabel) return customOriginLabel;
+    return '';
+  }, [
+    customOriginLabel,
+    driverLocation.confirmedLabel,
+    driverLocation.coordinates,
+  ]);
+
+  const selectMapOrigin = useCallback(
+    (coords: Coordinates, label?: string) => {
+      if (!isValidCoordinates(coords)) return;
+      setCustomOrigin(coords);
+      const nextLabel =
+        label?.trim() ||
+        `Map Point (${coords.latitude.toFixed(4)}, ${coords.longitude.toFixed(4)})`;
+      setCustomOriginLabel(nextLabel);
+    },
+    []
+  );
+
+  const selectNcrPreset = useCallback((preset: DelhiNcrLocalityPreset) => {
+    setCustomOrigin(preset.coordinates);
+    setCustomOriginLabel(preset.name);
+    setSearchCriteria((prev) => ({
+      ...prev,
+      location: preset.locality,
+      searchMode: 'manual',
+    }));
+    setFilterCriteria((prev) => ({
+      ...prev,
+      sortBy: 'distance-asc',
+    }));
+  }, []);
+
+  const clearSelectedOrigin = useCallback(() => {
+    setCustomOrigin(null);
+    setCustomOriginLabel('');
+    driverLocation.clearLocation();
+  }, [driverLocation]);
 
   const updateSearchCriteria = useCallback(
     (patch: Partial<DriverSearchCriteria>) => {
@@ -155,9 +257,25 @@ export function DriverStateProvider({ children }: { children: ReactNode }) {
   );
 
   const activateNearbySearch = useCallback(
-    (manualAreaOverride?: string) => {
+    (manualAreaOverride?: string, overrideCoords?: Coordinates | null) => {
+      if (isValidCoordinates(overrideCoords)) {
+        setCustomOrigin(overrideCoords);
+        if (manualAreaOverride?.trim()) {
+          setCustomOriginLabel(manualAreaOverride.trim());
+        }
+      } else if (
+        !isValidCoordinates(driverLocation.coordinates) &&
+        !isValidCoordinates(customOrigin)
+      ) {
+        setCustomOrigin(NEHRU_PLACE_CENTER);
+        setCustomOriginLabel('Nehru Place (Pilot Hub)');
+      }
+
       const cleanArea =
-        manualAreaOverride && !manualAreaOverride.startsWith('GPS (')
+        manualAreaOverride &&
+        !manualAreaOverride.startsWith('GPS (') &&
+        !manualAreaOverride.startsWith('Coordinates (') &&
+        !manualAreaOverride.startsWith('Map Point (')
           ? manualAreaOverride.trim()
           : '';
 
@@ -174,10 +292,10 @@ export function DriverStateProvider({ children }: { children: ReactNode }) {
       notify(
         'success',
         'Nearby Search Ready',
-        'Sorted demo parking listings by nearest distance with radius filter.'
+        'Sorted parking listings by straight-line Haversine distance.'
       );
     },
-    [notify]
+    [customOrigin, driverLocation.coordinates, notify]
   );
 
   const updateFilterCriteria = useCallback(
@@ -391,7 +509,15 @@ export function DriverStateProvider({ children }: { children: ReactNode }) {
   const value = useMemo<DriverStateContextValue>(
     () => ({
       parkingSpaces: DEMO_PARKING_SPACES,
+      liveConfirmedListings,
+      isLoadingLiveListings,
+      refreshLiveListings,
       driverLocation,
+      selectedOrigin,
+      selectedOriginLabel,
+      selectMapOrigin,
+      selectNcrPreset,
+      clearSelectedOrigin,
       activateNearbySearch,
       searchCriteria,
       updateSearchCriteria,
@@ -422,14 +548,18 @@ export function DriverStateProvider({ children }: { children: ReactNode }) {
       addDemoPreviewBooking,
       addVehicle,
       clearDemoBookings,
+      clearSelectedOrigin,
       defaultVehicle,
       demoBookings,
       driverLocation,
       filterCriteria,
+      isLoadingLiveListings,
       isParkingSaved,
+      liveConfirmedListings,
       notify,
       recentlyViewedIds,
       recordViewedParking,
+      refreshLiveListings,
       removeSavedParking,
       removeVehicle,
       resetFilterCriteria,
@@ -437,6 +567,10 @@ export function DriverStateProvider({ children }: { children: ReactNode }) {
       restoreDemoSavedParking,
       savedParkingIds,
       searchCriteria,
+      selectMapOrigin,
+      selectNcrPreset,
+      selectedOrigin,
+      selectedOriginLabel,
       setDefaultVehicle,
       toggleSavedParking,
       updateFilterCriteria,

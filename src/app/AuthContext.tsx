@@ -10,10 +10,12 @@ import {
 } from 'react';
 import type { User } from '@supabase/supabase-js';
 import {
+  DEFAULT_MAP_PROVIDER_SETTING,
   assignUserRole,
   getAllFeatureFlags,
   getBusinessProfilesByOwner,
   getProfileByUserId,
+  getPublicMapProviderSetting,
   getRolesByUserId,
   isSupabaseConfigured,
   restoreSupabaseAuthSession,
@@ -21,6 +23,7 @@ import {
   subscribeToSupabaseAuthChanges,
   updateProfileByUserId,
   upsertOwnProfile,
+  type AdminMapProviderSetting,
   type ServiceResult,
 } from '@/src/services';
 import {
@@ -104,6 +107,7 @@ export interface AuthContextValue {
   authUser: User | null;
   liveProfile: ProfileRow | null;
   featureFlags: readonly FeatureFlagRow[];
+  mapProviderSetting: AdminMapProviderSetting;
   account: UserAccount | null;
   customerProfile: CustomerProfile | null;
   ownerProfile: OwnerProfile | null;
@@ -143,6 +147,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [featureFlags, setFeatureFlags] = useState<readonly FeatureFlagRow[]>(
     []
   );
+  const [mapProviderSetting, setMapProviderSetting] =
+    useState<AdminMapProviderSetting>(DEFAULT_MAP_PROVIDER_SETTING);
   const [isPasswordRecoveryMode, setIsPasswordRecoveryMode] = useState(false);
 
   const [enabledRoles, setEnabledRoles] = useState<UserRole[]>(() =>
@@ -155,12 +161,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const loadLiveAccountContext = useCallback(async (user: User) => {
-    const [profileRes, rolesRes, businessRes, flagsRes] = await Promise.all([
-      getProfileByUserId(user.id),
-      getRolesByUserId(user.id),
-      getBusinessProfilesByOwner(user.id),
-      getAllFeatureFlags(),
-    ]);
+    const [profileRes, rolesRes, businessRes, flagsRes, mapSettingRes] =
+      await Promise.all([
+        getProfileByUserId(user.id),
+        getRolesByUserId(user.id),
+        getBusinessProfilesByOwner(user.id),
+        getAllFeatureFlags(),
+        getPublicMapProviderSetting(),
+      ]);
 
     let resolvedProfile = profileRes.ok ? profileRes.data : null;
     if (profileRes.ok && !resolvedProfile) {
@@ -204,14 +212,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (flagsRes.ok) {
       setFeatureFlags(flagsRes.data);
     }
+    if (mapSettingRes.ok) {
+      setMapProviderSetting(mapSettingRes.data);
+    }
   }, []);
 
   const refreshAccountData = useCallback(async () => {
     if (!isLiveBackend) return;
 
-    const flagsRes = await getAllFeatureFlags();
+    const [flagsRes, mapSettingRes] = await Promise.all([
+      getAllFeatureFlags(),
+      getPublicMapProviderSetting(),
+    ]);
     if (flagsRes.ok) {
       setFeatureFlags(flagsRes.data);
+    }
+    if (mapSettingRes.ok) {
+      setMapProviderSetting(mapSettingRes.data);
     }
 
     if (authUser) {
@@ -253,9 +270,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setLiveProfile(null);
         setEnabledRoles(['driver']);
         setAuthStatus('logged-out');
-        const flagsRes = await getAllFeatureFlags();
+        const [flagsRes, mapSettingRes] = await Promise.all([
+          getAllFeatureFlags(),
+          getPublicMapProviderSetting(),
+        ]);
         if (mounted && flagsRes.ok) {
           setFeatureFlags(flagsRes.data);
+        }
+        if (mounted && mapSettingRes.ok) {
+          setMapProviderSetting(mapSettingRes.data);
         }
       }
     };
@@ -556,6 +579,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       authUser,
       liveProfile,
       featureFlags,
+      mapProviderSetting,
       account,
       customerProfile,
       ownerProfile,
@@ -591,6 +615,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isLiveBackend,
       isPasswordRecoveryMode,
       liveProfile,
+      mapProviderSetting,
       ownerProfile,
       pendingRoleRequests,
       refreshAccountData,

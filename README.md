@@ -4,9 +4,9 @@ Smart parking marketplace platform built with React, TypeScript, Vite, Tailwind 
 
 ## Current Stage
 
-**Structure 07 — Authentication, Registration & User Management**
+**Structure 08 — Location, GPS & Maps Integration**
 
-Builds on Structures 01–06 by integrating Supabase Auth (email/password registration & login, email OTP/magic link, phone SMS OTP, password recovery, automatic SDK session restoration), single-account multi-role management, shared profile management, protected routes, and admin-controlled future feature flags (`feature_flags`).
+Builds on Structures 01–07 with reusable GPS capture (`useCurrentLocation`, `useMapLocation`, `useDriverLocation`), Haversine straight-line distance utilities (`distanceService`), Delhi NCR locality/landmark/PIN search centered on the **Nehru Place, Delhi** pilot hub (extensible across Delhi, Gurugram, Noida, Faridabad, and Ghaziabad), reusable `SpotzaMapViewport` and `OwnerLocationEditor` map/pin components, cost-controlled map provider gating (`mapProviderService`, `geocodingService`), and admin feature controls.
 
 > See [`docs/DATABASE_SCHEMA.md`](./docs/DATABASE_SCHEMA.md) for the complete entity-relationship specification and table reference.
 
@@ -29,6 +29,10 @@ Builds on Structures 01–06 by integrating Supabase Auth (email/password regist
   - `saved-parking/savedParkingService.ts` — Duplicate-protected saved listings
   - `storage/storageService.ts` — Validated uploads, signed URLs, and deletions
   - `enquiries/enquiryService.ts` — Write-only `business_enquiries` intake
+  - `location/distanceService.ts` — Validated Haversine straight-line distance calculation, formatting, and sorting
+  - `location/directionsService.ts` — Universal Google Maps directions URLs (`api=1`), Apple Maps, OpenStreetMap, and `geo:` URI builders (no paid API required)
+  - `location/mapProviderService.ts` — Map provider status resolution, admin `map_provider_config` persistence, and strict cost-control gating
+  - `location/geocodingService.ts` — Local Delhi NCR preset lookup plus provider-gated reverse/forward geocoding (no silent paid fallback)
 
 ---
 
@@ -54,9 +58,15 @@ VITE_APP_ENV="development"
 # Public Supabase client credentials (safe for browser use with RLS enabled)
 VITE_SUPABASE_URL="https://your-project-ref.supabase.co"
 VITE_SUPABASE_ANON_KEY="your-public-anon-key"
+
+# Structure 08: Optional map & geocoding configuration (paid providers remain disabled by default)
+VITE_MAP_PROVIDER="none"            # none | google-maps | mapbox
+VITE_GOOGLE_MAPS_API_KEY=""         # Optional public browser key (restrict by HTTP referrer in GCP)
+VITE_MAPBOX_ACCESS_TOKEN=""         # Optional public Mapbox token (restrict by URL)
+VITE_GEOCODING_ENDPOINT=""          # Optional backend proxy endpoint for reverse/forward geocoding
 ```
 
-- **Server-only variable** (`SUPABASE_SERVICE_ROLE_KEY=""`) is reserved strictly for trusted backend/admin tooling and must **never** use a `VITE_` prefix.
+- **Server-only variables** (`SUPABASE_SERVICE_ROLE_KEY=""`, `MAPS_SERVER_API_KEY=""`) are reserved strictly for trusted backend/server-side tooling and must **never** use a `VITE_` prefix.
 - `src/services/supabase/config.ts` validates URL format and blocks any `service_role` / `sb_secret_*` key accidentally placed in `VITE_SUPABASE_ANON_KEY`.
 
 ---
@@ -69,7 +79,8 @@ Version-controlled SQL migrations live in `supabase/migrations/` and must be exe
 2. `supabase/migrations/0002_rls_policies.sql` — RLS enablement on all tables, authorization helpers (`has_role`, `is_admin`, `owns_property`, `owns_listing`), access policies, `public.public_parking_discovery` view, and NCR geo-search RPCs (`calculate_distance_km`, `search_nearby_listings`).
 3. `supabase/migrations/0003_storage_buckets_and_policies.sql` — Storage buckets (`parking-images`, `profile-images`, `business-documents`) and object-level RLS policies.
 4. `supabase/migrations/0004_auth_and_feature_flags.sql` — Supabase `auth.users` sync triggers (`profiles` & default `driver` role), profile status escalation protection, `feature_flags` table, and `is_feature_enabled()` helper.
-5. *(Optional development seed)* `supabase/seed.sql` — Non-PII platform defaults (`INR` currency config, Delhi NCR coverage metadata including Nehru Place pilot locality, Delhi, Gurugram, Noida, Faridabad, and Ghaziabad).
+5. `supabase/migrations/0005_location_and_map_provider_config.sql` — Widens `parking_properties.location_source` to allow `'map_pin'`, seeds disabled-by-default `paid_maps_provider` and `paid_geocoding_api` flags in `public.feature_flags`, and initializes `map_provider_config` (`active_provider = 'none'`) in `public.platform_settings`.
+6. *(Optional development seed)* `supabase/seed.sql` — Non-PII platform defaults (`INR` currency config, Delhi NCR coverage metadata including Nehru Place pilot locality, Delhi, Gurugram, Noida, Faridabad, and Ghaziabad).
 
 ### Running via Supabase CLI
 
@@ -80,7 +91,7 @@ supabase db push
 
 ### Running via Supabase SQL Editor
 
-Execute `0001_initial_schema.sql`, then `0002_rls_policies.sql`, then `0003_storage_buckets_and_policies.sql`, then `0004_auth_and_feature_flags.sql` sequentially in **SQL Editor**. Optionally run `supabase/seed.sql` for development reference settings.
+Execute `0001_initial_schema.sql`, then `0002_rls_policies.sql`, then `0003_storage_buckets_and_policies.sql`, then `0004_auth_and_feature_flags.sql`, then `0005_location_and_map_provider_config.sql` sequentially in **SQL Editor**. Optionally run `supabase/seed.sql` for development reference settings.
 
 ---
 
@@ -139,10 +150,29 @@ Migration `0003_storage_buckets_and_policies.sql` provisions three private-by-de
 
 ---
 
-## 10. Future Booking Integration (Structure 10)
+## 10. Location, GPS & Map Provider Architecture (Structure 08)
+
+- **Driver One-Time GPS Capture**: Requested exclusively on explicit user action (`"Use My Current Location"`). Captures latitude, longitude, and GPS accuracy in metres, classifies signal precision (`High`, `Moderate`, `Low`), handles denied/timeout/unavailable/unsupported errors gracefully, and lets drivers confirm or override coordinates manually. Background `watchPosition` tracking is never used.
+- **Delhi NCR Coverage**: Starts centered on the **Nehru Place, Delhi** pilot hub (`28.5494, 77.2519`) with built-in localities across Delhi, Gurugram, Noida, Faridabad, and Ghaziabad (`src/data/ncrLocations.ts`).
+- **Owner & Business Partner Pin Confirmation**: `<OwnerLocationEditor />` combines structured manual address fields, NCR area presets, optional one-time GPS capture, and `<SpotzaMapViewport mode="picker" />` (clickable/draggable entrance pin). Owners must explicitly confirm the entrance pin before saving. Exact private street addresses remain protected in `parking_properties` and are excluded from `public.public_parking_discovery`.
+- **Cost-Controlled Map & Geocoding Defaults**:
+  - `paid_maps_provider` (`feature_flags`), `paid_geocoding_api` (`feature_flags`), and `map_provider_config.active_provider = 'none'` (`platform_settings`) are **disabled by default** in migration `0005`.
+  - When disabled or unconfigured, SPOTZA never calls Google Maps, Mapbox, or paid geocoding endpoints, and never silently switches to another paid provider.
+  - Instead, `<SpotzaMapViewport />` renders an interactive offline-safe spatial coordinate viewport with pan, zoom (`10–18`), driver origin pulse, clickable/draggable pins, and an explicit notice explaining that manual entry and NCR search remain fully functional without paid map APIs.
+  - To enable a live provider later: (1) set `VITE_MAP_PROVIDER` and the corresponding public browser key (`VITE_GOOGLE_MAPS_API_KEY` or `VITE_MAPBOX_ACCESS_TOKEN`) plus `VITE_GEOCODING_ENDPOINT` (backed by server-only `MAPS_SERVER_API_KEY`), (2) apply migration `0005`, and (3) enable `paid_maps_provider` / `paid_geocoding_api` and select the active provider inside `/admin/features`.
+- **Straight-Line Distance**: `distanceService.ts` computes Haversine straight-line distance (`m` / `km`) with explicit UI labeling clarifying that straight-line distance is not driving route distance.
+- **External Navigation & Google Maps Directions (`directionsService.ts`, `ExternalDirectionsControl`)**:
+  - Every parking detail page and confirmed discovery card with valid entrance coordinates provides a **Get Directions** button linking to the official Google Maps universal directions URL (`https://www.google.com/maps/dir/?api=1&destination=...&travelmode=driving`).
+  - Uses the driver's selected/current coordinates as `&origin=...` when available, or omits `origin` when unavailable so Google Maps determines the starting location automatically.
+  - Opens the Google Maps mobile app when installed via OS universal links and falls back cleanly to Google Maps web directions in standard browsers — with **zero paid Google Maps API key required**.
+  - Includes compatible alternatives (Apple Maps, OpenStreetMap, and `geo:` mobile app URI), never fabricates missing coordinates, and clearly distinguishes SPOTZA's straight-line distance from road distance and travel time supplied by the external navigation provider. In-app turn-by-turn navigation and live traffic remain deferred to future structures.
+
+---
+
+## 11. Future Marketplace & Booking Integration (Structures 09–10)
 
 - `bookings`, `parking_spaces`, `parking_availability`, `parking_blocked_dates`, and `parking_pricing` (`NUMERIC(10, 2)`, default `INR`) establish the normalized foundation.
-- Structure 08 will connect live maps/geocoding (`search_nearby_listings`), Structure 09 will add marketplace search & availability evaluation, and Structure 10 will implement transactional reservation locking, payments, cancellations, and refunds.
+- Structure 09 will add marketplace search & availability evaluation, and Structure 10 will implement transactional reservation locking, payments, cancellations, and refunds.
 
 ---
 

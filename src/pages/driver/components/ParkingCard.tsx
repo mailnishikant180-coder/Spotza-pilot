@@ -11,6 +11,7 @@ import { formatCurrency } from '../utils/parkingFilters';
 
 export interface ParkingCardProps {
   space: DemoParkingSpace;
+  distanceLabel?: string;
   isSaved: boolean;
   onToggleSave: (parkingId: string) => void;
   onSelect: (parkingId: string) => void;
@@ -31,6 +32,7 @@ function getAvailabilityBadgeVariant(status: DemoAvailabilityStatus) {
 
 export function ParkingCard({
   space,
+  distanceLabel,
   isSaved,
   onToggleSave,
   onSelect,
@@ -104,7 +106,10 @@ export function ParkingCard({
               <p className="mt-0.5 flex items-center gap-1.5 text-xs font-medium text-[var(--spotza-text-secondary)]">
                 <MapPin className="h-3.5 w-3.5 shrink-0 text-[var(--spotza-emerald)]" aria-hidden="true" />
                 <span className="truncate tabular-nums">
-                  {space.area} · {space.distanceKm.toFixed(1)} km (demo)
+                  {space.locality}, {space.city} ·{' '}
+                  {distanceLabel
+                    ? `${distanceLabel} straight-line`
+                    : `${space.distanceKm.toFixed(1)} km (demo)`}
                 </span>
               </p>
             </div>

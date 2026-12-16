@@ -33,6 +33,10 @@ export function DriverHome() {
   const {
     parkingSpaces,
     driverLocation,
+    selectedOrigin,
+    selectedOriginLabel,
+    selectMapOrigin,
+    selectNcrPreset,
     activateNearbySearch,
     searchCriteria,
     updateSearchCriteria,
@@ -67,13 +71,16 @@ export function DriverHome() {
     navigate(DRIVER_ROUTES.SEARCH);
   };
 
-  const handleNearbyConfirm = (confirmedLabel: string) => {
-    activateNearbySearch(confirmedLabel);
+  const handleNearbyConfirm = (
+    confirmedLabel: string,
+    coords?: { latitude: number; longitude: number } | null
+  ) => {
+    activateNearbySearch(confirmedLabel, coords);
     navigate(DRIVER_ROUTES.SEARCH);
   };
 
   const handleNearbyQuickOption = () => {
-    activateNearbySearch(driverLocation.confirmedLabel);
+    activateNearbySearch(selectedOriginLabel, selectedOrigin);
     navigate(DRIVER_ROUTES.SEARCH);
   };
 
@@ -127,6 +134,9 @@ export function DriverHome() {
 
         <DriverLocationControl
           driverLocation={driverLocation}
+          selectedOrigin={selectedOrigin}
+          selectedOriginLabel={selectedOriginLabel}
+          onSelectMapPoint={selectMapOrigin}
           onConfirmForNearby={handleNearbyConfirm}
           onManualOverrideFocus={() => locationInputRef.current?.focus()}
         />
@@ -178,6 +188,10 @@ export function DriverHome() {
             <ParkingSearchBar
               criteria={searchCriteria}
               onChange={updateSearchCriteria}
+              onSelectLocalityPreset={selectNcrPreset}
+              onSelectGeocodeResult={(res) => {
+                selectMapOrigin(res.coordinates, res.formattedAddress);
+              }}
               onSubmit={handleSearchSubmit}
               locationInputRef={locationInputRef}
             />

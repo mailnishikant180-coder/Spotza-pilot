@@ -3,7 +3,9 @@ import {
   ArrowRight,
   Bookmark,
   Clock,
+  ExternalLink,
   MapPin,
+  Navigation,
   ShieldCheck,
 } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -16,9 +18,18 @@ import {
   Container,
   Divider,
   EmptyState,
+  ExternalDirectionsControl,
   Modal,
+  SpotzaMapViewport,
 } from '@/src/components';
 import { DRIVER_ROUTES } from '@/src/constants/routes';
+import {
+  buildGoogleMapsDirectionsUrl,
+  calculateHaversineDistanceMeters,
+  formatDistance,
+  isValidCoordinates,
+} from '@/src/services/locationService';
+import type { ParkingMapMarker } from '@/src/types/location';
 import { cn } from '@/src/utils/cn';
 import { VehicleSelector } from '../components/VehicleSelector';
 import { useDriverState } from '../context/DriverStateContext';
@@ -68,6 +79,8 @@ export function ParkingDetails() {
   const navigate = useNavigate();
   const {
     parkingSpaces,
+    liveConfirmedListings,
+    selectedOrigin,
     isParkingSaved,
     toggleSavedParking,
     recordViewedParking,
@@ -89,6 +102,9 @@ export function ParkingDetails() {
   const tapGuardRef = useRef(false);
 
   const space = parkingSpaces.find((item) => item.id === id);
+  const liveListing = !space
+    ? liveConfirmedListings.find((item) => item.listing_id === id) ?? null
+    : null;
 
   useEffect(() => {
     if (space) {
@@ -116,19 +132,144 @@ export function ParkingDetails() {
     durationPresets.find((preset) => preset.id === selectedPresetId) ??
     durationPresets[1];
 
+  if (!space && liveListing) {
+    const liveCoords =
+      typeof liveListing.latitude === 'number' &&
+      typeof liveListing.longitude === 'number' &&
+      isValidCoordinates({
+        latitude: liveListing.latitude,
+        longitude: liveListing.longitude,
+      })
+        ? { latitude: liveListing.latitude, longitude: liveListing.longitude }
+        : null;
+
+    const straightLineMeters =
+      liveCoords && selectedOrigin
+        ? calculateHaversineDistanceMeters(selectedOrigin, liveCoords)
+        : null;
+
+    return (
+      <Container maxWidth="lg" className="space-y-6 py-6 sm:py-8">
+        <Alert variant="success" title="Confirmed SPOTZA Listing">
+          Location details below come from Supabase `public_parking_discovery`.
+          Private owner street details are withheld for privacy; only discovery
+          and entrance information is shown.
+        </Alert>
+
+        <Card padding="lg">
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <div className="mb-2 flex flex-wrap items-center gap-2">
+                  <Badge variant="success">
+                    {liveListing.location_confirmed
+                      ? 'Entrance Pin Confirmed'
+                      : 'Location Pending'}
+                  </Badge>
+                  <Badge variant="info" showIcon={false}>
+                    {liveListing.covered ? 'Covered' : 'Uncovered'} ·{' '}
+                    {liveListing.total_capacity} bays
+                  </Badge>
+                </div>
+                <h1 className="text-2xl font-extrabold tracking-tight text-[var(--spotza-deep-forest)]">
+                  {liveListing.title}
+                </h1>
+                <p className="mt-1 flex items-center gap-1.5 text-sm font-medium text-[var(--spotza-text-secondary)]">
+                  <MapPin
+                    className="h-4 w-4 shrink-0 text-[var(--spotza-emerald)]"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {liveListing.locality}, {liveListing.city}
+                    {liveListing.landmark ? ` · Near ${liveListing.landmark}` : ''}
+                  </span>
+                </p>
+              </div>
+
+              {straightLineMeters !== null && (
+                <Badge variant="default" showIcon={false}>
+                  {formatDistance(straightLineMeters)} straight-line
+                </Badge>
+              )}
+            </div>
+
+            {liveListing.description && (
+              <p className="text-sm leading-relaxed text-[var(--spotza-text-secondary)]">
+                {liveListing.description}
+              </p>
+            )}
+
+            {liveCoords ? (
+              <div className="space-y-4">
+                <SpotzaMapViewport
+                  mode="detail"
+                  center={liveCoords}
+                  driverCoordinates={selectedOrigin}
+                  markers={[
+                    {
+                      id: `live-${liveListing.listing_id}`,
+                      listingId: liveListing.listing_id,
+                      propertyId: liveListing.property_id,
+                      title: liveListing.title,
+                      locality: liveListing.locality,
+                      city: liveListing.city,
+                      landmark: liveListing.landmark,
+                      entranceDescription:
+                        liveListing.parking_entrance_description,
+                      coordinates: liveCoords,
+                      covered: liveListing.covered,
+                      distanceMeters: straightLineMeters,
+                      isConfirmedLocation: liveListing.location_confirmed,
+                      isDemoData: false,
+                      categoryLabel: liveListing.parking_category,
+                    } satisfies ParkingMapMarker,
+                  ]}
+                  selectedMarkerId={`live-${liveListing.listing_id}`}
+                  heightClassName="h-[280px]"
+                />
+
+                <ExternalDirectionsControl
+                  destination={liveCoords}
+                  origin={selectedOrigin}
+                  destinationLabel={liveListing.title}
+                  entranceDescription={liveListing.parking_entrance_description}
+                />
+              </div>
+            ) : (
+              <Alert variant="warning" title="Coordinates Unavailable">
+                This listing does not have saved entrance coordinates yet, so
+                external directions cannot be launched.
+              </Alert>
+            )}
+
+            <div className="pt-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => navigate(DRIVER_ROUTES.SEARCH)}
+              >
+                Back to Search Results
+              </Button>
+            </div>
+          </div>
+        </Card>
+      </Container>
+    );
+  }
+
   if (!space) {
     return (
       <Container maxWidth="md" className="py-10">
         <EmptyState
-          title="Demo parking space not found"
-          description="This demo listing ID is unavailable. Return to the search page to browse sample spaces."
+          title="Parking space not found"
+          description="This listing ID is unavailable. Return to the search page to browse available spaces."
           action={
             <Button
               variant="primary"
               size="sm"
               onClick={() => navigate(DRIVER_ROUTES.SEARCH)}
             >
-              Browse Demo Parking
+              Browse Parking
             </Button>
           }
         />
@@ -150,6 +291,12 @@ export function ParkingDetails() {
   );
 
   const isSpaceFull = space.availabilityStatus === 'full';
+  const hasValidCoordinates = isValidCoordinates(space.coordinates);
+  const googleDirectionsUrl = buildGoogleMapsDirectionsUrl({
+    destination: space.coordinates,
+    origin: selectedOrigin,
+    destinationLabel: space.name,
+  });
 
   const handleQuickBook = () => {
     if (tapGuardRef.current || isSubmittingPreview || isSpaceFull) {
@@ -284,6 +431,69 @@ export function ParkingDetails() {
               <p className="text-sm leading-relaxed text-[var(--spotza-text-secondary)]">
                 {space.description}
               </p>
+            </div>
+          </Card>
+
+          <Card
+            header={
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-bold text-[var(--spotza-deep-forest)]">
+                  Parking Area &amp; Entrance Map
+                </h2>
+                <Badge variant="default" showIcon={false}>
+                  {space.locality}, {space.city}
+                </Badge>
+              </div>
+            }
+          >
+            <div className="space-y-3">
+              {space.entranceDescription && (
+                <p className="text-xs text-[var(--spotza-text-secondary)]">
+                  <strong className="text-[var(--spotza-deep-forest)]">
+                    Entrance Guidance:
+                  </strong>{' '}
+                  {space.entranceDescription}
+                  {space.landmark ? ` (Landmark: ${space.landmark})` : ''}
+                </p>
+              )}
+              <SpotzaMapViewport
+                mode="detail"
+                center={space.coordinates}
+                driverCoordinates={selectedOrigin}
+                markers={[
+                  {
+                    id: space.id,
+                    title: space.name,
+                    locality: space.locality,
+                    city: space.city,
+                    landmark: space.landmark,
+                    entranceDescription: space.entranceDescription,
+                    coordinates: space.coordinates,
+                    hourlyRate: space.hourlyRate,
+                    currency: 'USD',
+                    covered: space.coverage === 'covered',
+                    availabilityStatus: space.availabilityStatus,
+                    availabilityLabel: space.availabilityLabel,
+                    distanceMeters: selectedOrigin
+                      ? calculateHaversineDistanceMeters(
+                          selectedOrigin,
+                          space.coordinates
+                        )
+                      : Math.round(space.distanceKm * 1000),
+                    isConfirmedLocation: true,
+                    isDemoData: true,
+                  } satisfies ParkingMapMarker,
+                ]}
+                selectedMarkerId={space.id}
+                heightClassName="h-[260px]"
+              />
+
+              <ExternalDirectionsControl
+                destination={space.coordinates}
+                origin={selectedOrigin}
+                destinationLabel={space.name}
+                entranceDescription={space.entranceDescription}
+              />
             </div>
           </Card>
 
@@ -466,8 +676,16 @@ export function ParkingDetails() {
                   <span className="tabular-nums">{formatCurrency(estimate.total)}</span>
                 </div>
                 <p className="pt-1 text-[11px] text-[var(--spotza-text-secondary)]">
-                  Distance: {space.distanceKm.toFixed(1)} km (demo) · Entry:{' '}
-                  {searchCriteria.date} at {searchCriteria.arrivalTime}
+                  Distance:{' '}
+                  {selectedOrigin
+                    ? `${formatDistance(
+                        calculateHaversineDistanceMeters(
+                          selectedOrigin,
+                          space.coordinates
+                        )
+                      )} straight-line`
+                    : `${space.distanceKm.toFixed(1)} km (demo)`}{' '}
+                  · Entry: {searchCriteria.date} at {searchCriteria.arrivalTime}
                 </p>
               </div>
 
@@ -501,6 +719,19 @@ export function ParkingDetails() {
                 >
                   Customize Date &amp; Entry Time
                 </Button>
+
+                {hasValidCoordinates && googleDirectionsUrl && (
+                  <a
+                    href={googleDirectionsUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border border-[var(--spotza-emerald)] bg-[var(--spotza-mint)]/55 px-4 py-2 text-xs font-bold text-[var(--spotza-deep-forest)] transition-colors hover:bg-[var(--spotza-mint)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--spotza-emerald)]"
+                  >
+                    <Navigation className="h-4 w-4 text-[var(--spotza-emerald)]" aria-hidden="true" />
+                    Get Directions in Google Maps
+                    <ExternalLink className="h-3.5 w-3.5 opacity-75" aria-hidden="true" />
+                  </a>
+                )}
 
                 <Button
                   variant={saved ? 'secondary' : 'ghost'}

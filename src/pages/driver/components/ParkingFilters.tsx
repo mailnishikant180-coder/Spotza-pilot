@@ -31,10 +31,11 @@ const PRICE_RANGE_OPTIONS: readonly SelectOption[] = [
 
 const RADIUS_OPTIONS: readonly SelectOption[] = [
   { value: 'any', label: 'Any distance' },
-  { value: '1', label: 'Within 1 km (demo)' },
-  { value: '2', label: 'Within 2 km (demo)' },
-  { value: '5', label: 'Within 5 km (demo)' },
-  { value: '10', label: 'Within 10 km (demo)' },
+  { value: '1', label: 'Within 1 km (straight-line)' },
+  { value: '2', label: 'Within 2 km (straight-line)' },
+  { value: '5', label: 'Within 5 km (straight-line)' },
+  { value: '10', label: 'Within 10 km (straight-line)' },
+  { value: '25', label: 'Within 25 km (Delhi NCR)' },
 ];
 
 const COVERAGE_OPTIONS: readonly SelectOption[] = [
