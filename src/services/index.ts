@@ -2,6 +2,7 @@ export * from './supabase/config';
 export * from './supabase/client';
 export * from './supabase/serviceUtils';
 export * from './auth/supabaseAuthService';
+export * from './auth/authDeliveryService';
 export * from './features/featureFlagService';
 export * from './profiles/profileService';
 export * from './roles/roleService';

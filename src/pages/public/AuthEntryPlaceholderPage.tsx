@@ -6,11 +6,11 @@ import {
   Eye,
   EyeOff,
   KeyRound,
-  Lock,
   Mail,
+  MessageSquare,
   Phone,
-  RefreshCw,
   ShieldAlert,
+  Sparkles,
   UserCheck,
   UserPlus,
 } from 'lucide-react';
@@ -27,6 +27,7 @@ import {
   Divider,
   Input,
   Logo,
+  OtpVerificationCard,
 } from '@/src/components';
 import { BRAND } from '@/src/constants/brand';
 import {
@@ -35,22 +36,21 @@ import {
   PUBLIC_ROUTES,
 } from '@/src/constants/routes';
 import {
+  SUPPORTED_DIAL_CODES,
+  requestLoginOtp,
   requestPasswordRecoveryEmail,
-  sendEmailOtpOrMagicLink,
-  sendPhoneOtpCode,
   signInWithEmailPassword,
   signUpWithEmailPassword,
   updateAuthenticatedPassword,
-  verifyEmailOtpCode,
-  verifyPhoneOtpCode,
+  verifyLoginOtp,
+  type AuthDeliveryChannel,
 } from '@/src/services';
 import type { AuthEntryStatus } from '@/src/types/account';
 import { cn } from '@/src/utils/cn';
 import { sanitizeInternalRedirectPath } from '@/src/utils/navigation';
 
 type AuthScreenTab = 'sign-in' | 'sign-up' | 'recovery';
-type LoginMethod = 'email-password' | 'email-otp' | 'phone-otp';
-type SignUpMethod = 'email' | 'phone-otp';
+type LoginMethod = 'email-otp' | 'phone-otp' | 'email-password';
 
 const OTP_COOLDOWN_SECONDS = 60;
 
@@ -81,22 +81,23 @@ export function AuthEntryPlaceholderPage() {
     return 'sign-in';
   });
 
-  const [loginMethod, setLoginMethod] =
-    useState<LoginMethod>('email-password');
-  const [signUpMethod, setSignUpMethod] = useState<SignUpMethod>('email');
+  // Default to passwordless Email OTP as recommended for pilot cost control
+  const [loginMethod, setLoginMethod] = useState<LoginMethod>('email-otp');
 
-  // Form states
+  // Input states
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [countryCode, setCountryCode] = useState('+91');
   const [phone, setPhone] = useState('');
-  const [otpCode, setOtpCode] = useState('');
+  const [sendViaWhatsApp, setSendViaWhatsApp] = useState(false);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
 
-  // Flow & feedback state
+  // OTP Verification state
   const [otpSentTarget, setOtpSentTarget] = useState<string | null>(null);
+  const [otpChannel, setOtpChannel] = useState<AuthDeliveryChannel>('email');
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -122,7 +123,6 @@ export function AuthEntryPlaceholderPage() {
   );
 
   // Returning customers with a valid Supabase session skip login automatically
-  // (unless actively completing a password recovery reset).
   if (
     isLiveBackend &&
     !isAuthLoading &&
@@ -141,7 +141,6 @@ export function AuthEntryPlaceholderPage() {
   const handleTabChange = (tab: AuthScreenTab) => {
     clearFeedback();
     setOtpSentTarget(null);
-    setOtpCode('');
     setActiveTab(tab);
     if (!isLiveBackend) {
       if (tab === 'sign-up') {
@@ -152,6 +151,77 @@ export function AuthEntryPlaceholderPage() {
     }
   };
 
+  // Passwordless Email OTP Request
+  const handleRequestEmailOtp = async (e?: FormEvent) => {
+    e?.preventDefault();
+    clearFeedback();
+    setIsSubmitting(true);
+
+    const res = await requestLoginOtp({
+      channel: 'email',
+      email,
+    });
+    setIsSubmitting(false);
+
+    if (!res.ok) {
+      setErrorMessage(res.error.message);
+      return;
+    }
+
+    setOtpSentTarget(res.data.destination);
+    setOtpChannel('email');
+    setCooldownSeconds(res.data.cooldownSeconds || OTP_COOLDOWN_SECONDS);
+    setInfoMessage(res.data.message);
+  };
+
+  // Phone OTP Request (SMS / WhatsApp) — Prepared for Post-Revenue Activation
+  const handleRequestPhoneOtp = async (e?: FormEvent) => {
+    e?.preventDefault();
+    clearFeedback();
+    setIsSubmitting(true);
+
+    const res = await requestLoginOtp({
+      channel: 'sms',
+      countryCode,
+      phone,
+      sendViaWhatsApp,
+    });
+    setIsSubmitting(false);
+
+    if (!res.ok) {
+      setErrorMessage(res.error.message);
+      return;
+    }
+
+    setOtpSentTarget(res.data.destination);
+    setOtpChannel(sendViaWhatsApp ? 'whatsapp' : 'sms');
+    setCooldownSeconds(res.data.cooldownSeconds || OTP_COOLDOWN_SECONDS);
+    setInfoMessage(res.data.message);
+  };
+
+  // OTP Verification Submission
+  const handleVerifyOtp = async (token: string) => {
+    if (!otpSentTarget) return;
+    clearFeedback();
+    setIsSubmitting(true);
+
+    const res = await verifyLoginOtp({
+      channel: otpChannel,
+      identifier: otpSentTarget,
+      token,
+    });
+    setIsSubmitting(false);
+
+    if (!res.ok) {
+      setErrorMessage(res.error.message);
+      return;
+    }
+
+    resetRoleSessionForFreshLaunch();
+    navigate(redirectTarget, { replace: true });
+  };
+
+  // Legacy Email & Password Sign In
   const handleEmailPasswordLogin = async (event: FormEvent) => {
     event.preventDefault();
     clearFeedback();
@@ -168,79 +238,7 @@ export function AuthEntryPlaceholderPage() {
     navigate(redirectTarget, { replace: true });
   };
 
-  const handleSendEmailOtp = async () => {
-    clearFeedback();
-    setIsSubmitting(true);
-    const result = await sendEmailOtpOrMagicLink({ email });
-    setIsSubmitting(false);
-
-    if (!result.ok) {
-      setErrorMessage(result.error.message);
-      return;
-    }
-
-    setOtpSentTarget(result.data.email);
-    setCooldownSeconds(OTP_COOLDOWN_SECONDS);
-    setInfoMessage(
-      `Verification email / magic link sent to ${result.data.email}. Enter the code below or open the link in your inbox.`
-    );
-  };
-
-  const handleVerifyEmailOtp = async (event: FormEvent) => {
-    event.preventDefault();
-    clearFeedback();
-    setIsSubmitting(true);
-    const result = await verifyEmailOtpCode({ email, token: otpCode });
-    setIsSubmitting(false);
-
-    if (!result.ok) {
-      setErrorMessage(result.error.message);
-      return;
-    }
-
-    resetRoleSessionForFreshLaunch();
-    navigate(redirectTarget, { replace: true });
-  };
-
-  const handleSendPhoneOtp = async (mode: 'sign-in' | 'sign-up') => {
-    clearFeedback();
-    setIsSubmitting(true);
-    const result = await sendPhoneOtpCode({
-      phone,
-      fullName: mode === 'sign-up' ? fullName : undefined,
-      mode,
-      acceptedTerms: mode === 'sign-up' ? acceptedTerms : true,
-    });
-    setIsSubmitting(false);
-
-    if (!result.ok) {
-      setErrorMessage(result.error.message);
-      return;
-    }
-
-    setOtpSentTarget(result.data.phone);
-    setCooldownSeconds(OTP_COOLDOWN_SECONDS);
-    setInfoMessage(
-      `SMS verification code requested for ${result.data.phone}. Enter the OTP below to verify.`
-    );
-  };
-
-  const handleVerifyPhoneOtp = async (event: FormEvent) => {
-    event.preventDefault();
-    clearFeedback();
-    setIsSubmitting(true);
-    const result = await verifyPhoneOtpCode({ phone, token: otpCode });
-    setIsSubmitting(false);
-
-    if (!result.ok) {
-      setErrorMessage(result.error.message);
-      return;
-    }
-
-    resetRoleSessionForFreshLaunch();
-    navigate(redirectTarget, { replace: true });
-  };
-
+  // Sign Up with Email
   const handleEmailSignUp = async (event: FormEvent) => {
     event.preventDefault();
     clearFeedback();
@@ -254,7 +252,7 @@ export function AuthEntryPlaceholderPage() {
       fullName,
       email,
       password,
-      phone: phone.trim() || undefined,
+      phone: phone.trim() ? `${countryCode}${phone.trim()}` : undefined,
       acceptedTerms,
     });
     setIsSubmitting(false);
@@ -275,6 +273,7 @@ export function AuthEntryPlaceholderPage() {
     navigate(AUTH_ROUTES.ROLE_SELECTION, { replace: true });
   };
 
+  // Password Recovery Request
   const handleRecoveryRequest = async (event: FormEvent) => {
     event.preventDefault();
     clearFeedback();
@@ -288,7 +287,7 @@ export function AuthEntryPlaceholderPage() {
     }
 
     setInfoMessage(
-      `Password recovery link sent to ${result.data.email} (if email delivery is configured for this Supabase project).`
+      `Password recovery link sent to ${result.data.email} (if email delivery is configured in Supabase Auth).`
     );
   };
 
@@ -343,7 +342,7 @@ export function AuthEntryPlaceholderPage() {
             Back to SPOTZA
           </Link>
           <Badge variant={isLiveBackend ? 'success' : 'warning'} showIcon={false}>
-            {isLiveBackend ? 'Supabase Auth Active' : 'Demo Mode (Auth Offline)'}
+            {isLiveBackend ? 'Supabase Auth Staging' : 'Demo Mode (Auth Offline)'}
           </Badge>
         </div>
 
@@ -359,8 +358,7 @@ export function AuthEntryPlaceholderPage() {
                 : 'Sign In to SPOTZA'}
           </h1>
           <p className="text-sm leading-relaxed text-[var(--spotza-text-secondary)]">
-            One account across Driver, Individual Owner, and Business Partner
-            workspaces.
+            Passwordless access across Driver, Parking Owner, and Operator accounts.
           </p>
         </header>
 
@@ -374,327 +372,349 @@ export function AuthEntryPlaceholderPage() {
           </Alert>
         )}
 
-        {authStatus === 'logged-out' && isLiveBackend && (
-          <Alert variant="info" title="Signed Out">
-            Sign in with your verified email or phone number to restore access to
-            your SPOTZA account.
-          </Alert>
-        )}
-
-        {!isLiveBackend && (
-          <Alert
-            variant="warning"
-            title="Demo Mode — Supabase Auth Not Configured"
-          >
-            Configure <code>VITE_SUPABASE_URL</code> and{' '}
-            <code>VITE_SUPABASE_PUBLISHABLE_KEY</code> to enable real registration,
-            login, email verification, and SMS OTP. SPOTZA does not simulate
-            OTP or fake authentication.
-          </Alert>
-        )}
-
         {errorMessage && (
-          <Alert variant="error" title="Authentication Error">
+          <Alert variant="error" title="Authentication Notice">
             {errorMessage}
           </Alert>
         )}
 
         {infoMessage && (
-          <Alert variant="success" title="Verification Notice">
+          <Alert variant="success" title="Verification Sent">
             {infoMessage}
           </Alert>
         )}
 
-        <Card padding="lg">
-          <div className="space-y-5">
-            {activeTab !== 'recovery' && (
-              <div
-                role="tablist"
-                aria-label="Account entry mode"
-                className="grid grid-cols-2 gap-1 rounded-xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-warm-white)] p-1"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'sign-in'}
-                  onClick={() => handleTabChange('sign-in')}
-                  className={cn(
-                    'inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg px-3 text-xs font-bold transition-colors sm:text-sm',
-                    activeTab === 'sign-in'
-                      ? 'bg-[var(--spotza-deep-forest)] text-[var(--spotza-white)]'
-                      : 'text-[var(--spotza-text-secondary)] hover:text-[var(--spotza-deep-forest)]'
-                  )}
+        {/* REUSABLE OTP VERIFICATION SCREEN WHEN CODE HAS BEEN REQUESTED */}
+        {otpSentTarget ? (
+          <OtpVerificationCard
+            destination={otpSentTarget}
+            channel={otpChannel}
+            cooldownSeconds={cooldownSeconds}
+            isVerifying={isSubmitting}
+            errorMessage={errorMessage}
+            onVerify={handleVerifyOtp}
+            onResend={() => {
+              if (otpChannel === 'email') {
+                return handleRequestEmailOtp();
+              }
+              return handleRequestPhoneOtp();
+            }}
+            onChangeDestination={() => {
+              setOtpSentTarget(null);
+              clearFeedback();
+            }}
+          />
+        ) : (
+          <Card padding="lg">
+            <div className="space-y-5">
+              {activeTab !== 'recovery' && (
+                <div
+                  role="tablist"
+                  aria-label="Account entry mode"
+                  className="grid grid-cols-2 gap-1 rounded-xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-warm-white)] p-1"
                 >
-                  <KeyRound className="h-4 w-4" aria-hidden="true" />
-                  Log In
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'sign-up'}
-                  onClick={() => handleTabChange('sign-up')}
-                  className={cn(
-                    'inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg px-3 text-xs font-bold transition-colors sm:text-sm',
-                    activeTab === 'sign-up'
-                      ? 'bg-[var(--spotza-deep-forest)] text-[var(--spotza-white)]'
-                      : 'text-[var(--spotza-text-secondary)] hover:text-[var(--spotza-deep-forest)]'
-                  )}
-                >
-                  <UserPlus className="h-4 w-4" aria-hidden="true" />
-                  Create Account
-                </button>
-              </div>
-            )}
-
-            {/* SIGN IN FLOW */}
-            {activeTab === 'sign-in' && (
-              <div className="space-y-4">
-                <div className="grid grid-cols-1 gap-2 min-[360px]:grid-cols-3">
-                  {(
-                    [
-                      { id: 'email-password', label: 'Password', icon: Lock },
-                      { id: 'email-otp', label: 'Email OTP', icon: Mail },
-                      { id: 'phone-otp', label: 'Phone OTP', icon: Phone },
-                    ] as const
-                  ).map((item) => {
-                    const Icon = item.icon;
-                    const active = loginMethod === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => {
-                          clearFeedback();
-                          setOtpSentTarget(null);
-                          setOtpCode('');
-                          setLoginMethod(item.id);
-                        }}
-                        className={cn(
-                          'inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-2 text-xs font-semibold transition-colors',
-                          active
-                            ? 'border-[var(--spotza-emerald)] bg-[var(--spotza-mint)] text-[var(--spotza-deep-forest)]'
-                            : 'border-[var(--spotza-border-subtle)] text-[var(--spotza-text-secondary)] hover:text-[var(--spotza-deep-forest)]'
-                        )}
-                      >
-                        <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>{item.label}</span>
-                      </button>
-                    );
-                  })}
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'sign-in'}
+                    onClick={() => handleTabChange('sign-in')}
+                    className={cn(
+                      'inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg px-3 text-xs font-bold transition-colors sm:text-sm',
+                      activeTab === 'sign-in'
+                        ? 'bg-[var(--spotza-deep-forest)] text-[var(--spotza-white)]'
+                        : 'text-[var(--spotza-text-secondary)] hover:text-[var(--spotza-deep-forest)]'
+                    )}
+                  >
+                    <KeyRound className="h-4 w-4" aria-hidden="true" />
+                    Sign In (OTP)
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'sign-up'}
+                    onClick={() => handleTabChange('sign-up')}
+                    className={cn(
+                      'inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg px-3 text-xs font-bold transition-colors sm:text-sm',
+                      activeTab === 'sign-up'
+                        ? 'bg-[var(--spotza-deep-forest)] text-[var(--spotza-white)]'
+                        : 'text-[var(--spotza-text-secondary)] hover:text-[var(--spotza-deep-forest)]'
+                    )}
+                  >
+                    <UserPlus className="h-4 w-4" aria-hidden="true" />
+                    Register
+                  </button>
                 </div>
+              )}
 
-                {loginMethod === 'email-password' && (
-                  <form onSubmit={handleEmailPasswordLogin} className="space-y-4">
-                    <Input
-                      label="Email Address"
-                      type="email"
-                      autoComplete="email"
-                      placeholder="name@example.com"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      required
-                    />
-                    <div className="space-y-1.5">
+              {/* SIGN IN: TWO DISTINCT AUTHENTICATION METHODS */}
+              {activeTab === 'sign-in' && (
+                <div className="space-y-4">
+                  {/* Authentication Method Selector Tabs */}
+                  <div className="grid grid-cols-2 gap-2 border-b border-[var(--spotza-border-subtle)] pb-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearFeedback();
+                        setLoginMethod('email-otp');
+                      }}
+                      className={cn(
+                        'inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl border p-2.5 text-xs font-bold transition-all',
+                        loginMethod === 'email-otp'
+                          ? 'border-[var(--spotza-emerald)] bg-[var(--spotza-mint)] text-[var(--spotza-deep-forest)] shadow-xs'
+                          : 'border-[var(--spotza-border-subtle)] text-[var(--spotza-text-secondary)] hover:text-[var(--spotza-deep-forest)]'
+                      )}
+                    >
+                      <Mail className="h-4 w-4 text-[var(--spotza-emerald)]" />
+                      <span>Email OTP (Active)</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearFeedback();
+                        setLoginMethod('phone-otp');
+                      }}
+                      className={cn(
+                        'inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl border p-2.5 text-xs font-bold transition-all',
+                        loginMethod === 'phone-otp'
+                          ? 'border-[var(--spotza-emerald)] bg-[var(--spotza-mint)] text-[var(--spotza-deep-forest)] shadow-xs'
+                          : 'border-[var(--spotza-border-subtle)] text-[var(--spotza-text-secondary)] hover:text-[var(--spotza-deep-forest)]'
+                      )}
+                    >
+                      <Phone className="h-4 w-4 text-[var(--spotza-emerald)]" />
+                      <span>Phone OTP (SMS / WA)</span>
+                    </button>
+                  </div>
+
+                  {/* OPTION B: EMAIL OTP LOGIN */}
+                  {loginMethod === 'email-otp' && (
+                    <form onSubmit={handleRequestEmailOtp} className="space-y-4">
+                      <div className="rounded-xl bg-[var(--spotza-mint)]/30 border border-[var(--spotza-emerald)]/30 p-3 text-xs text-[var(--spotza-deep-forest)]">
+                        <p className="font-bold flex items-center gap-1.5">
+                          <Sparkles className="h-4 w-4 text-[var(--spotza-emerald)]" />
+                          <span>Cost-Free Passwordless Pilot Login</span>
+                        </p>
+                        <p className="mt-1 text-[11px] leading-relaxed text-[var(--spotza-text-secondary)]">
+                          Enter your email address to receive an instant, secure 6-digit login code. No passwords required.
+                        </p>
+                      </div>
+
                       <Input
-                        label="Password"
-                        type={showPassword ? 'text' : 'password'}
-                        autoComplete="current-password"
-                        placeholder="Enter your password"
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        rightElement={
-                          <button
-                            type="button"
-                            onClick={() => setShowPassword((prev) => !prev)}
-                            aria-label={
-                              showPassword ? 'Hide password' : 'Show password'
-                            }
-                            className="p-1 text-[var(--spotza-text-secondary)] hover:text-[var(--spotza-deep-forest)]"
-                          >
-                            {showPassword ? (
-                              <EyeOff className="h-4 w-4" />
-                            ) : (
-                              <Eye className="h-4 w-4" />
-                            )}
-                          </button>
-                        }
+                        label="Email Address"
+                        type="email"
+                        autoComplete="email"
+                        placeholder="driver@example.com"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
                         required
                       />
-                      <div className="flex justify-end">
+
+                      <Button
+                        type="submit"
+                        variant="primary"
+                        size="lg"
+                        fullWidth
+                        isLoading={isSubmitting}
+                        loadingText="Sending OTP..."
+                        rightIcon={<ArrowRight className="h-4 w-4" />}
+                      >
+                        Send 6-Digit Email OTP
+                      </Button>
+
+                      <div className="text-center pt-2">
                         <button
                           type="button"
-                          onClick={() => handleTabChange('recovery')}
-                          className="text-xs font-semibold text-[var(--spotza-secondary-green)] underline-offset-4 hover:underline"
+                          onClick={() => setLoginMethod('email-password')}
+                          className="text-xs text-[var(--spotza-text-secondary)] hover:text-[var(--spotza-deep-forest)] underline"
                         >
-                          Forgot password?
+                          Prefer password? Sign in with password instead
                         </button>
                       </div>
-                    </div>
-                    <Button
-                      type="submit"
-                      variant="primary"
-                      size="lg"
-                      fullWidth
-                      disabled={!isLiveBackend}
-                      isLoading={isSubmitting}
-                      rightIcon={<ArrowRight className="h-4 w-4" />}
-                    >
-                      Sign In with Email
-                    </Button>
-                  </form>
-                )}
+                    </form>
+                  )}
 
-                {loginMethod === 'email-otp' && (
-                  <form onSubmit={handleVerifyEmailOtp} className="space-y-4">
-                    <Input
-                      label="Registered Email Address"
-                      type="email"
-                      autoComplete="email"
-                      placeholder="name@example.com"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      helperText="Requires email delivery configured in Supabase Auth."
-                      required
-                    />
-                    <div className="flex flex-wrap gap-2">
+                  {/* OPTION A: PHONE NUMBER (SMS / WHATSAPP) LOGIN */}
+                  {loginMethod === 'phone-otp' && (
+                    <form onSubmit={handleRequestPhoneOtp} className="space-y-4">
+                      {/* Prepared State & Cost Control Notice */}
+                      <div className="rounded-xl bg-amber-500/10 border border-amber-500/25 p-3 text-xs text-amber-900">
+                        <p className="font-bold flex items-center gap-1.5">
+                          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+                          <span>Phone Gateway: Prepared (Deactivated for Pilot)</span>
+                        </p>
+                        <p className="mt-1 text-[11px] leading-relaxed text-amber-800">
+                          To protect pilot development funds, commercial SMS and WhatsApp messaging providers will be activated after funding and revenue generation. Please use <strong>Email OTP</strong> to sign in.
+                        </p>
+                      </div>
+
+                      {/* Country Code & Phone Number Input */}
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor="phone-input"
+                          className="block text-xs font-bold text-[var(--spotza-deep-forest)]"
+                        >
+                          Mobile Phone Number
+                        </label>
+                        <div className="flex gap-2">
+                          <select
+                            value={countryCode}
+                            onChange={(e) => setCountryCode(e.target.value)}
+                            aria-label="Select Country Dial Code"
+                            className="w-36 rounded-xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-white)] px-2 py-2 text-xs font-semibold text-[var(--spotza-text-primary)] focus:border-[var(--spotza-emerald)] focus:outline-none"
+                          >
+                            {SUPPORTED_DIAL_CODES.map((item) => (
+                              <option key={item.code} value={item.code}>
+                                {item.flag} {item.code}
+                              </option>
+                            ))}
+                          </select>
+                          <input
+                            id="phone-input"
+                            type="tel"
+                            inputMode="tel"
+                            placeholder="9876543210"
+                            value={phone}
+                            onChange={(e) => setPhone(e.target.value)}
+                            className="flex-1 rounded-xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-white)] px-3 py-2 text-xs font-semibold text-[var(--spotza-text-primary)] focus:border-[var(--spotza-emerald)] focus:outline-none"
+                            required
+                          />
+                        </div>
+                      </div>
+
+                      {/* Optional WhatsApp Checkbox */}
+                      <Checkbox
+                        checked={sendViaWhatsApp}
+                        onChange={(e) => setSendViaWhatsApp(e.target.checked)}
+                        label={
+                          <span className="flex items-center gap-1.5 text-xs font-medium text-[var(--spotza-deep-forest)]">
+                            <MessageSquare className="h-3.5 w-3.5 text-emerald-600" />
+                            <span>Send OTP on WhatsApp</span>
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
+                              Optional
+                            </span>
+                          </span>
+                        }
+                      />
+
                       <Button
-                        type="button"
-                        variant={otpSentTarget ? 'outline' : 'primary'}
-                        size="md"
-                        fullWidth={!otpSentTarget}
-                        disabled={!isLiveBackend || cooldownSeconds > 0}
-                        isLoading={isSubmitting && !otpSentTarget}
-                        leftIcon={<RefreshCw className="h-4 w-4" />}
-                        onClick={() => void handleSendEmailOtp()}
+                        type="submit"
+                        variant="primary"
+                        size="lg"
+                        fullWidth
+                        isLoading={isSubmitting}
+                        loadingText="Requesting OTP..."
+                        rightIcon={<ArrowRight className="h-4 w-4" />}
                       >
-                        {cooldownSeconds > 0
-                          ? `Resend Code (${cooldownSeconds}s)`
-                          : otpSentTarget
-                            ? 'Resend Email OTP / Link'
-                            : 'Send Email OTP / Magic Link'}
+                        {sendViaWhatsApp ? 'Send OTP via WhatsApp' : 'Send OTP via SMS'}
                       </Button>
-                    </div>
-                    {otpSentTarget && (
-                      <>
+
+                      <div className="text-center pt-2">
+                        <button
+                          type="button"
+                          onClick={() => setLoginMethod('email-otp')}
+                          className="text-xs text-[var(--spotza-emerald)] hover:underline font-semibold"
+                        >
+                          ← Switch to active Email OTP login
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {/* LEGACY PASSWORD SIGN IN OPTION */}
+                  {loginMethod === 'email-password' && (
+                    <form onSubmit={handleEmailPasswordLogin} className="space-y-4">
+                      <Input
+                        label="Email Address"
+                        type="email"
+                        autoComplete="email"
+                        placeholder="name@example.com"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        required
+                      />
+                      <div className="space-y-1.5">
                         <Input
-                          label="Verification Code"
-                          inputMode="numeric"
-                          placeholder="Enter code from email"
-                          value={otpCode}
-                          onChange={(e) => setOtpCode(e.target.value)}
+                          label="Password"
+                          type={showPassword ? 'text' : 'password'}
+                          autoComplete="current-password"
+                          placeholder="Enter your password"
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          rightElement={
+                            <button
+                              type="button"
+                              onClick={() => setShowPassword((prev) => !prev)}
+                              aria-label={
+                                showPassword ? 'Hide password' : 'Show password'
+                              }
+                              className="p-1 text-[var(--spotza-text-secondary)] hover:text-[var(--spotza-deep-forest)]"
+                            >
+                              {showPassword ? (
+                                <EyeOff className="h-4 w-4" />
+                              ) : (
+                                <Eye className="h-4 w-4" />
+                              )}
+                            </button>
+                          }
                           required
                         />
-                        <Button
-                          type="submit"
-                          variant="primary"
-                          size="lg"
-                          fullWidth
-                          disabled={!isLiveBackend}
-                          isLoading={isSubmitting}
-                        >
-                          Verify Code &amp; Sign In
-                        </Button>
-                      </>
-                    )}
-                  </form>
-                )}
-
-                {loginMethod === 'phone-otp' && (
-                  <form onSubmit={handleVerifyPhoneOtp} className="space-y-4">
-                    <Input
-                      label="Phone Number (E.164 format)"
-                      type="tel"
-                      autoComplete="tel"
-                      placeholder="+919876543210"
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      helperText="SMS OTP requires a configured SMS provider in Supabase Auth and may incur SMS charges."
-                      required
-                    />
-                    <Button
-                      type="button"
-                      variant={otpSentTarget ? 'outline' : 'primary'}
-                      size="md"
-                      fullWidth
-                      disabled={!isLiveBackend || cooldownSeconds > 0}
-                      isLoading={isSubmitting && !otpSentTarget}
-                      leftIcon={<RefreshCw className="h-4 w-4" />}
-                      onClick={() => void handleSendPhoneOtp('sign-in')}
-                    >
-                      {cooldownSeconds > 0
-                        ? `Resend SMS OTP (${cooldownSeconds}s)`
-                        : otpSentTarget
-                          ? 'Resend SMS OTP'
-                          : 'Send SMS OTP'}
-                    </Button>
-                    {otpSentTarget && (
-                      <>
-                        <Input
-                          label="SMS OTP Code"
-                          inputMode="numeric"
-                          placeholder="6-digit OTP"
-                          value={otpCode}
-                          onChange={(e) => setOtpCode(e.target.value)}
-                          required
-                        />
-                        <Button
-                          type="submit"
-                          variant="primary"
-                          size="lg"
-                          fullWidth
-                          disabled={!isLiveBackend}
-                          isLoading={isSubmitting}
-                        >
-                          Verify OTP &amp; Sign In
-                        </Button>
-                      </>
-                    )}
-                  </form>
-                )}
-              </div>
-            )}
-
-            {/* SIGN UP FLOW */}
-            {activeTab === 'sign-up' && (
-              <div className="space-y-4">
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      clearFeedback();
-                      setOtpSentTarget(null);
-                      setSignUpMethod('email');
-                    }}
-                    className={cn(
-                      'inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-semibold',
-                      signUpMethod === 'email'
-                        ? 'border-[var(--spotza-emerald)] bg-[var(--spotza-mint)] text-[var(--spotza-deep-forest)]'
-                        : 'border-[var(--spotza-border-subtle)] text-[var(--spotza-text-secondary)]'
-                    )}
-                  >
-                    <Mail className="h-3.5 w-3.5" aria-hidden="true" />
-                    Register with Email
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      clearFeedback();
-                      setOtpSentTarget(null);
-                      setSignUpMethod('phone-otp');
-                    }}
-                    className={cn(
-                      'inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-semibold',
-                      signUpMethod === 'phone-otp'
-                        ? 'border-[var(--spotza-emerald)] bg-[var(--spotza-mint)] text-[var(--spotza-deep-forest)]'
-                        : 'border-[var(--spotza-border-subtle)] text-[var(--spotza-text-secondary)]'
-                    )}
-                  >
-                    <Phone className="h-3.5 w-3.5" aria-hidden="true" />
-                    Register with Phone OTP
-                  </button>
+                        <div className="flex justify-between items-center text-xs">
+                          <button
+                            type="button"
+                            onClick={() => setLoginMethod('email-otp')}
+                            className="font-semibold text-[var(--spotza-emerald)] hover:underline"
+                          >
+                            ← Use Email OTP instead
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleTabChange('recovery')}
+                            className="text-[var(--spotza-secondary-green)] underline-offset-4 hover:underline"
+                          >
+                            Forgot password?
+                          </button>
+                        </div>
+                      </div>
+                      <Button
+                        type="submit"
+                        variant="primary"
+                        size="lg"
+                        fullWidth
+                        disabled={!isLiveBackend}
+                        isLoading={isSubmitting}
+                        rightIcon={<ArrowRight className="h-4 w-4" />}
+                      >
+                        Sign In with Password
+                      </Button>
+                    </form>
+                  )}
                 </div>
+              )}
 
-                {signUpMethod === 'email' ? (
+              {/* REGISTRATION FLOW */}
+              {activeTab === 'sign-up' && (
+                <div className="space-y-4">
+                  <div className="rounded-xl bg-[var(--spotza-mint)]/30 border border-[var(--spotza-emerald)]/30 p-3 text-xs text-[var(--spotza-deep-forest)]">
+                    <p className="font-bold flex items-center gap-1.5">
+                      <UserPlus className="h-4 w-4 text-[var(--spotza-emerald)]" />
+                      <span>Passwordless Pilot Registration</span>
+                    </p>
+                    <p className="mt-1 text-[11px] leading-relaxed text-[var(--spotza-text-secondary)]">
+                      New drivers and hosts can also register instantly via{' '}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('sign-in');
+                          setLoginMethod('email-otp');
+                        }}
+                        className="font-bold underline text-[var(--spotza-deep-forest)]"
+                      >
+                        Email OTP
+                      </button>{' '}
+                      without setting a password.
+                    </p>
+                  </div>
+
                   <form onSubmit={handleEmailSignUp} className="space-y-4">
                     <Input
                       label="Full Name"
@@ -713,14 +733,37 @@ export function AuthEntryPlaceholderPage() {
                       onChange={(e) => setEmail(e.target.value)}
                       required
                     />
-                    <Input
-                      label="Phone Number (Optional, E.164)"
-                      type="tel"
-                      autoComplete="tel"
-                      placeholder="+919876543210"
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                    />
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="signup-phone"
+                        className="block text-xs font-bold text-[var(--spotza-deep-forest)]"
+                      >
+                        Phone Number (Optional)
+                      </label>
+                      <div className="flex gap-2">
+                        <select
+                          value={countryCode}
+                          onChange={(e) => setCountryCode(e.target.value)}
+                          aria-label="Country Dial Code"
+                          className="w-28 rounded-xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-white)] px-2 py-2 text-xs font-semibold text-[var(--spotza-text-primary)]"
+                        >
+                          {SUPPORTED_DIAL_CODES.map((item) => (
+                            <option key={item.code} value={item.code}>
+                              {item.flag} {item.code}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          id="signup-phone"
+                          type="tel"
+                          placeholder="9876543210"
+                          value={phone}
+                          onChange={(e) => setPhone(e.target.value)}
+                          className="flex-1 rounded-xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-white)] px-3 py-2 text-xs font-semibold text-[var(--spotza-text-primary)]"
+                        />
+                      </div>
+                    </div>
+
                     <Input
                       label="Password"
                       type={showPassword ? 'text' : 'password'}
@@ -732,16 +775,10 @@ export function AuthEntryPlaceholderPage() {
                         <button
                           type="button"
                           onClick={() => setShowPassword((prev) => !prev)}
-                          aria-label={
-                            showPassword ? 'Hide password' : 'Show password'
-                          }
+                          aria-label={showPassword ? 'Hide password' : 'Show password'}
                           className="p-1 text-[var(--spotza-text-secondary)] hover:text-[var(--spotza-deep-forest)]"
                         >
-                          {showPassword ? (
-                            <EyeOff className="h-4 w-4" />
-                          ) : (
-                            <Eye className="h-4 w-4" />
-                          )}
+                          {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                         </button>
                       }
                       required
@@ -792,230 +829,145 @@ export function AuthEntryPlaceholderPage() {
                       Create Account
                     </Button>
                   </form>
-                ) : (
-                  <form onSubmit={handleVerifyPhoneOtp} className="space-y-4">
-                    <Input
-                      label="Full Name"
-                      autoComplete="name"
-                      placeholder="Your full name"
-                      value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
-                      required
-                    />
-                    <Input
-                      label="Phone Number (E.164 format)"
-                      type="tel"
-                      autoComplete="tel"
-                      placeholder="+919876543210"
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      helperText="Requires configured SMS provider in Supabase Auth."
-                      required
-                    />
-                    <Checkbox
-                      checked={acceptedTerms}
-                      onChange={(e) => setAcceptedTerms(e.target.checked)}
-                      label={
-                        <span>
-                          I accept the SPOTZA{' '}
-                          <Link
-                            to={PUBLIC_ROUTES.TERMS}
-                            className="font-bold text-[var(--spotza-secondary-green)] underline"
-                          >
-                            Terms of Service
-                          </Link>{' '}
-                          and{' '}
-                          <Link
-                            to={PUBLIC_ROUTES.PRIVACY}
-                            className="font-bold text-[var(--spotza-secondary-green)] underline"
-                          >
-                            Privacy Policy
-                          </Link>
-                          .
-                        </span>
-                      }
-                    />
+                </div>
+              )}
+
+              {/* PASSWORD RECOVERY FLOW */}
+              {activeTab === 'recovery' && (
+                <div className="space-y-4">
+                  {isPasswordRecoveryMode ||
+                  (isAuthenticated && initialMode === 'recovery') ? (
+                    <form onSubmit={handleSetNewPassword} className="space-y-4">
+                      <Input
+                        label="New Password"
+                        type={showPassword ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        placeholder="Minimum 8 characters"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        required
+                      />
+                      <Input
+                        label="Confirm New Password"
+                        type={showPassword ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        placeholder="Re-enter new password"
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        required
+                      />
+                      <Button
+                        type="submit"
+                        variant="primary"
+                        size="lg"
+                        fullWidth
+                        disabled={!isLiveBackend}
+                        isLoading={isSubmitting}
+                      >
+                        Update Password
+                      </Button>
+                    </form>
+                  ) : (
+                    <form onSubmit={handleRecoveryRequest} className="space-y-4">
+                      <Input
+                        label="Account Email Address"
+                        type="email"
+                        autoComplete="email"
+                        placeholder="name@example.com"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        helperText="Sends a password reset email if email delivery is configured."
+                        required
+                      />
+                      <Button
+                        type="submit"
+                        variant="primary"
+                        size="lg"
+                        fullWidth
+                        disabled={!isLiveBackend}
+                        isLoading={isSubmitting}
+                      >
+                        Send Recovery Link
+                      </Button>
+                    </form>
+                  )}
+
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    fullWidth
+                    onClick={() => handleTabChange('sign-in')}
+                  >
+                    Back to Sign In
+                  </Button>
+                </div>
+              )}
+
+              {/* DEMO MODE VERIFICATION PREVIEWS */}
+              {!isLiveBackend && (
+                <>
+                  <Divider spacing="none" />
+                  <div className="space-y-3">
+                    <p className="text-xs font-bold text-[var(--spotza-text-secondary)]">
+                      Demo Mode Workspace Controls (Auth Offline)
+                    </p>
                     <Button
-                      type="button"
-                      variant={otpSentTarget ? 'outline' : 'primary'}
+                      variant="secondary"
                       size="md"
                       fullWidth
-                      disabled={!isLiveBackend || cooldownSeconds > 0}
-                      isLoading={isSubmitting && !otpSentTarget}
-                      onClick={() => void handleSendPhoneOtp('sign-up')}
+                      leftIcon={<UserCheck className="h-4 w-4" />}
+                      rightIcon={<ArrowRight className="h-4 w-4" />}
+                      onClick={handleRestoreDemoSession}
                     >
-                      {cooldownSeconds > 0
-                        ? `Resend SMS OTP (${cooldownSeconds}s)`
-                        : otpSentTarget
-                          ? 'Resend Verification OTP'
-                          : 'Send Verification OTP'}
+                      Preview Role Selection (Demo Session)
                     </Button>
-                    {otpSentTarget && (
-                      <>
-                        <Input
-                          label="SMS OTP Code"
-                          inputMode="numeric"
-                          placeholder="6-digit OTP"
-                          value={otpCode}
-                          onChange={(e) => setOtpCode(e.target.value)}
-                          required
-                        />
-                        <Button
-                          type="submit"
-                          variant="primary"
-                          size="lg"
-                          fullWidth
-                          disabled={!isLiveBackend}
-                          isLoading={isSubmitting}
-                        >
-                          Verify OTP &amp; Complete Registration
-                        </Button>
-                      </>
-                    )}
-                  </form>
-                )}
-              </div>
-            )}
-
-            {/* PASSWORD RECOVERY FLOW */}
-            {activeTab === 'recovery' && (
-              <div className="space-y-4">
-                {isPasswordRecoveryMode ||
-                (isAuthenticated && initialMode === 'recovery') ? (
-                  <form onSubmit={handleSetNewPassword} className="space-y-4">
-                    <Input
-                      label="New Password"
-                      type={showPassword ? 'text' : 'password'}
-                      autoComplete="new-password"
-                      placeholder="Minimum 8 characters"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      required
-                    />
-                    <Input
-                      label="Confirm New Password"
-                      type={showPassword ? 'text' : 'password'}
-                      autoComplete="new-password"
-                      placeholder="Re-enter new password"
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      required
-                    />
-                    <Button
-                      type="submit"
-                      variant="primary"
-                      size="lg"
-                      fullWidth
-                      disabled={!isLiveBackend}
-                      isLoading={isSubmitting}
-                    >
-                      Update Password
-                    </Button>
-                  </form>
-                ) : (
-                  <form onSubmit={handleRecoveryRequest} className="space-y-4">
-                    <Input
-                      label="Account Email Address"
-                      type="email"
-                      autoComplete="email"
-                      placeholder="name@example.com"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      helperText="Sends a password reset email if email delivery is configured."
-                      required
-                    />
-                    <Button
-                      type="submit"
-                      variant="primary"
-                      size="lg"
-                      fullWidth
-                      disabled={!isLiveBackend}
-                      isLoading={isSubmitting}
-                    >
-                      Send Recovery Link
-                    </Button>
-                  </form>
-                )}
-
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  fullWidth
-                  onClick={() => handleTabChange('sign-in')}
-                >
-                  Back to Sign In
-                </Button>
-              </div>
-            )}
-
-            {!isLiveBackend && (
-              <>
-                <Divider spacing="none" />
-                <div className="space-y-3">
-                  <p className="text-xs font-bold text-[var(--spotza-text-secondary)]">
-                    Demo Preview Controls (Not Real Authentication)
-                  </p>
-                  <Button
-                    variant="secondary"
-                    size="md"
-                    fullWidth
-                    leftIcon={<UserCheck className="h-4 w-4" />}
-                    rightIcon={<ArrowRight className="h-4 w-4" />}
-                    onClick={handleRestoreDemoSession}
-                  >
-                    Preview Role Selection (Demo Mode)
-                  </Button>
-                  <div className="grid grid-cols-1 gap-2 min-[360px]:grid-cols-3">
-                    <Button
-                      variant={
-                        authStatus === 'new-customer' ? 'secondary' : 'ghost'
-                      }
-                      size="sm"
-                      onClick={() => handleSimulateDemoState('new-customer')}
-                    >
-                      New User
-                    </Button>
-                    <Button
-                      variant={
-                        authStatus === 'logged-out' ? 'secondary' : 'ghost'
-                      }
-                      size="sm"
-                      onClick={() => handleSimulateDemoState('logged-out')}
-                    >
-                      Logged Out
-                    </Button>
-                    <Button
-                      variant={authStatus === 'expired' ? 'secondary' : 'ghost'}
-                      size="sm"
-                      leftIcon={<AlertTriangle className="h-3.5 w-3.5" />}
-                      onClick={() => handleSimulateDemoState('expired')}
-                    >
-                      Expired
-                    </Button>
+                    <div className="grid grid-cols-1 gap-2 min-[360px]:grid-cols-3">
+                      <Button
+                        variant={authStatus === 'new-customer' ? 'secondary' : 'ghost'}
+                        size="sm"
+                        onClick={() => handleSimulateDemoState('new-customer')}
+                      >
+                        New User
+                      </Button>
+                      <Button
+                        variant={authStatus === 'logged-out' ? 'secondary' : 'ghost'}
+                        size="sm"
+                        onClick={() => handleSimulateDemoState('logged-out')}
+                      >
+                        Logged Out
+                      </Button>
+                      <Button
+                        variant={authStatus === 'expired' ? 'secondary' : 'ghost'}
+                        size="sm"
+                        leftIcon={<AlertTriangle className="h-3.5 w-3.5" />}
+                        onClick={() => handleSimulateDemoState('expired')}
+                      >
+                        Expired
+                      </Button>
+                    </div>
                   </div>
-                </div>
-              </>
-            )}
+                </>
+              )}
 
-            <Button
-              variant="ghost"
-              size="sm"
-              fullWidth
-              onClick={() => navigate(DRIVER_ROUTES.HOME)}
-            >
-              Browse Public Driver Discovery
-            </Button>
-          </div>
-        </Card>
+              <Button
+                variant="ghost"
+                size="sm"
+                fullWidth
+                onClick={() => navigate(DRIVER_ROUTES.HOME)}
+              >
+                Browse Public Driver Discovery
+              </Button>
+            </div>
+          </Card>
+        )}
 
         <p className="flex items-center justify-center gap-1.5 text-center text-xs text-[var(--spotza-text-secondary)]">
           <ShieldAlert
             className="h-3.5 w-3.5 shrink-0 text-[var(--spotza-emerald)]"
             aria-hidden="true"
           />
-          {BRAND.name} manages passwords and tokens solely through Supabase Auth
-          SDK and enforces access via PostgreSQL RLS.
+          {BRAND.name} authenticates solely through Supabase Auth (6-digit Login OTP) and enforces access via PostgreSQL RLS.
         </p>
       </Container>
     </main>

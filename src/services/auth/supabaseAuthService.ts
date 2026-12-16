@@ -22,6 +22,7 @@ export interface EmailPasswordLoginInput {
 
 export interface EmailOtpRequestInput {
   email: string;
+  shouldCreateUser?: boolean;
 }
 
 export interface PhoneOtpRequestInput {
@@ -252,7 +253,7 @@ export async function sendEmailOtpOrMagicLink(
   const { error } = await resolved.client.auth.signInWithOtp({
     email,
     options: {
-      shouldCreateUser: false,
+      shouldCreateUser: input.shouldCreateUser ?? true,
       emailRedirectTo: getRedirectUrl(),
     },
   });
