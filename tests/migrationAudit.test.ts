@@ -17,8 +17,8 @@ describe('SPOTZA SQL Migration Sequence, RLS & Security Audit', () => {
     return readFileSync(join(MIGRATIONS_DIR, match), 'utf8');
   };
 
-  it('maintains sequential forward-only migrations 0001 through 0014', () => {
-    const expectedPrefixes = Array.from({ length: 14 }, (_, idx) =>
+  it('maintains sequential forward-only migrations 0001 through 0015', () => {
+    const expectedPrefixes = Array.from({ length: 15 }, (_, idx) =>
       String(idx + 1).padStart(4, '0')
     );
     for (const prefix of expectedPrefixes) {
@@ -26,7 +26,7 @@ describe('SPOTZA SQL Migration Sequence, RLS & Security Audit', () => {
     }
   });
 
-  it('remediates invalid 0008 INSERT USING policy and avoids FOR INSERT ... USING in 0010-0014', () => {
+  it('remediates invalid 0008 INSERT USING policy and avoids FOR INSERT ... USING in 0010-0015', () => {
     const m0010 = readMigration('0010_');
     expect(m0010).toContain(
       'DROP POLICY IF EXISTS "notifications_insert_system_or_admin" ON public.notifications;'
@@ -35,7 +35,7 @@ describe('SPOTZA SQL Migration Sequence, RLS & Security Audit', () => {
       'CREATE POLICY "notifications_insert_system_or_admin"\n  ON public.notifications FOR INSERT\n  TO authenticated\n  WITH CHECK (public.is_admin());'
     );
 
-    const remediationFiles = ['0010_', '0011_', '0012_', '0013_', '0014_'];
+    const remediationFiles = ['0010_', '0011_', '0012_', '0013_', '0014_', '0015_'];
     for (const prefix of remediationFiles) {
       const sql = readMigration(prefix);
       const invalidInsertPolicy =

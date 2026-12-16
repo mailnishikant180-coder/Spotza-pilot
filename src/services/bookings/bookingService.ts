@@ -241,17 +241,23 @@ export const bookingService = {
       );
     }
 
-    const { data: createdBooking } = await resolved.client
+    const { data: createdBooking, error: fetchError } = await resolved.client
       .from('bookings')
       .select('total_amount, currency')
       .eq('id', firstRow.booking_id)
       .maybeSingle();
 
-    const authoritativeAmount =
-      createdBooking && Number.isFinite(Number(createdBooking.total_amount))
-        ? Number(createdBooking.total_amount)
-        : (params.totalAmount ?? 0);
-    const authoritativeCurrency = createdBooking?.currency || 'INR';
+    if (fetchError || !createdBooking || !Number.isFinite(Number(createdBooking.total_amount))) {
+      return failResult(
+        'VALIDATION_ERROR',
+        'Failed to retrieve authoritative server pricing for checkout descriptor.',
+        'supabase',
+        'PRICING_RETRIEVAL_FAILED'
+      );
+    }
+
+    const authoritativeAmount = Number(createdBooking.total_amount);
+    const authoritativeCurrency = createdBooking.currency || 'INR';
 
     const checkout = buildPendingCheckoutDescriptor({
       bookingId: firstRow.booking_id,

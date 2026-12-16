@@ -1,4 +1,4 @@
-# SPOTZA — Database Migration & Rollback Guide (`0001` – `0014`)
+# SPOTZA — Database Migration & Rollback Guide (`0001` – `0015`)
 
 > **Important**: Never run migrations directly against a production database without first creating a full snapshot/backup and verifying on staging.
 
@@ -6,7 +6,7 @@
 
 ## 1. Pre-Migration Backup (Mandatory)
 
-Using Supabase CLI or `pg_dump` before applying `0010`–`0014`:
+Using Supabase CLI or `pg_dump` before applying `0010`–`0015`:
 
 ```bash
 # Example logical backup (replace connection string from your secure vault)
@@ -36,6 +36,7 @@ Existing migrations `0001`–`0009` must remain intact for databases where they 
 0012_payment_lifecycle_and_webhook_idempotency.sql
 0013_ev_charging_architecture_and_discovery.sql
 0014_remediation_parity_ev_and_webhook_guards.sql
+0015_multiday_availability_validation.sql
 ```
 
 Via Supabase CLI (staging first):
