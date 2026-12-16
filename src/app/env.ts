@@ -31,18 +31,28 @@ export interface PublicEnvConfig {
   supabaseAnonKey: string | null;
 }
 
+function getEnvRaw(name: string): string | undefined {
+  if (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env[name] !== undefined) {
+    return import.meta.env[name];
+  }
+  if (typeof process !== 'undefined' && process.env && process.env[name] !== undefined) {
+    return process.env[name];
+  }
+  return undefined;
+}
+
 export const env: PublicEnvConfig = {
-  appName: import.meta.env?.VITE_APP_NAME || 'SPOTZA',
+  appName: getEnvRaw('VITE_APP_NAME') || 'SPOTZA',
   appEnv:
-    import.meta.env?.VITE_APP_ENV || import.meta.env?.MODE || 'development',
-  isDevelopment: Boolean(import.meta.env?.DEV),
-  isProduction: Boolean(import.meta.env?.PROD),
-  geocodingEndpoint: normalizeEnvValue(import.meta.env?.VITE_GEOCODING_ENDPOINT),
-  mapProvider: normalizeMapProvider(import.meta.env?.VITE_MAP_PROVIDER),
-  googleMapsApiKey: normalizeEnvValue(import.meta.env?.VITE_GOOGLE_MAPS_API_KEY),
-  mapboxAccessToken: normalizeEnvValue(import.meta.env?.VITE_MAPBOX_ACCESS_TOKEN),
-  supabaseUrl: normalizeEnvValue(import.meta.env?.VITE_SUPABASE_URL),
+    getEnvRaw('VITE_APP_ENV') || getEnvRaw('MODE') || 'development',
+  isDevelopment: Boolean(import.meta.env?.DEV || process.env.NODE_ENV !== 'production'),
+  isProduction: Boolean(import.meta.env?.PROD || process.env.NODE_ENV === 'production'),
+  geocodingEndpoint: normalizeEnvValue(getEnvRaw('VITE_GEOCODING_ENDPOINT')),
+  mapProvider: normalizeMapProvider(getEnvRaw('VITE_MAP_PROVIDER')),
+  googleMapsApiKey: normalizeEnvValue(getEnvRaw('VITE_GOOGLE_MAPS_API_KEY')),
+  mapboxAccessToken: normalizeEnvValue(getEnvRaw('VITE_MAPBOX_ACCESS_TOKEN')),
+  supabaseUrl: normalizeEnvValue(getEnvRaw('VITE_SUPABASE_URL')),
   supabaseAnonKey:
-    normalizeEnvValue(import.meta.env?.VITE_SUPABASE_PUBLISHABLE_KEY) ||
-    normalizeEnvValue(import.meta.env?.VITE_SUPABASE_ANON_KEY),
+    normalizeEnvValue(getEnvRaw('VITE_SUPABASE_PUBLISHABLE_KEY')) ||
+    normalizeEnvValue(getEnvRaw('VITE_SUPABASE_ANON_KEY')),
 };

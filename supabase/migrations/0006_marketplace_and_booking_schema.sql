@@ -212,7 +212,6 @@ BEGIN
   IF v_listing_status IS NULL OR v_listing_status <> 'active' THEN
     RETURN QUERY SELECT NULL::UUID, NULL::TEXT, 'error'::TEXT, 'LISTING_INACTIVE'::TEXT, 'Parking listing is not active or does not exist.'::TEXT;
     RETURN;
-  GOTO exit_func;
   END IF;
 
   -- 2. Concurrency check with table locking on bookings to prevent double-booking
@@ -284,9 +283,6 @@ BEGIN
   RETURNING id INTO v_new_booking_id;
 
   RETURN QUERY SELECT v_new_booking_id, p_booking_reference, 'confirmed'::TEXT, NULL::TEXT, NULL::TEXT;
-  RETURN;
-
-<<exit_func>>
   RETURN;
 END;
 $$;

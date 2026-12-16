@@ -11,7 +11,7 @@ export interface SupabaseConfigValidation {
   isDemoMode: boolean;
   url: string | null;
   anonKey: string | null;
-  missingKeys: readonly ('VITE_SUPABASE_URL' | 'VITE_SUPABASE_ANON_KEY')[];
+  missingKeys: readonly ('VITE_SUPABASE_URL' | 'VITE_SUPABASE_PUBLISHABLE_KEY' | 'VITE_SUPABASE_ANON_KEY')[];
   validationError: string | null;
   statusMessage: string;
 }
@@ -51,10 +51,10 @@ function isLikelyServiceRoleKey(key: string): boolean {
 export function validateSupabaseConfig(): SupabaseConfigValidation {
   const url = env.supabaseUrl;
   const anonKey = env.supabaseAnonKey;
-  const missingKeys: ('VITE_SUPABASE_URL' | 'VITE_SUPABASE_ANON_KEY')[] = [];
+  const missingKeys: ('VITE_SUPABASE_URL' | 'VITE_SUPABASE_PUBLISHABLE_KEY' | 'VITE_SUPABASE_ANON_KEY')[] = [];
 
   if (!url) missingKeys.push('VITE_SUPABASE_URL');
-  if (!anonKey) missingKeys.push('VITE_SUPABASE_ANON_KEY');
+  if (!anonKey) missingKeys.push('VITE_SUPABASE_PUBLISHABLE_KEY');
 
   if (missingKeys.length > 0) {
     const validationError = `Missing Supabase environment configuration: ${missingKeys.join(
