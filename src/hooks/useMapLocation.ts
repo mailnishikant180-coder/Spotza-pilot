@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { NEHRU_PLACE_CENTER } from '@/src/data/ncrLocations';
 import {
   isValidCoordinates,
@@ -145,21 +145,39 @@ export function useMapLocation(
     setIsConfirmed(next.isConfirmed ?? false);
   }, []);
 
-  return {
-    center,
-    zoom,
-    selectedCoordinates,
-    address,
-    locationSource,
-    isConfirmed,
-    setCenter,
-    setZoom,
-    zoomIn,
-    zoomOut,
-    recenter,
-    selectPin,
-    updateAddress,
-    setConfirmed: setIsConfirmed,
-    resetLocation,
-  };
+  return useMemo<UseMapLocationResult>(
+    () => ({
+      center,
+      zoom,
+      selectedCoordinates,
+      address,
+      locationSource,
+      isConfirmed,
+      setCenter,
+      setZoom,
+      zoomIn,
+      zoomOut,
+      recenter,
+      selectPin,
+      updateAddress,
+      setConfirmed: setIsConfirmed,
+      resetLocation,
+    }),
+    [
+      address,
+      center,
+      isConfirmed,
+      locationSource,
+      recenter,
+      resetLocation,
+      selectPin,
+      selectedCoordinates,
+      setCenter,
+      setZoom,
+      updateAddress,
+      zoom,
+      zoomIn,
+      zoomOut,
+    ]
+  );
 }

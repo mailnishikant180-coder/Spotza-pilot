@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Bell, Mail, MessageSquare, Smartphone } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/src/app/AuthContext';
@@ -25,11 +25,26 @@ export function NotificationSettingsPage() {
   const [securityAlerts] = useState(true); // Mandatory security
   const [promotionalAlerts, setPromotionalAlerts] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
+  const saveTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     setSavedSuccess(true);
-    window.setTimeout(() => setSavedSuccess(false), 3000);
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = window.setTimeout(() => {
+      setSavedSuccess(false);
+      saveTimerRef.current = null;
+    }, 3000);
   };
 
   return (

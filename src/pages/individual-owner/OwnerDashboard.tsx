@@ -809,6 +809,7 @@ export function OwnerDashboard() {
           )}
 
           <OwnerLocationEditor
+            key={editingProperty?.id ?? editingDemoId ?? 'new-owner-space'}
             initialValue={
               editingProperty
                 ? {
@@ -835,7 +836,9 @@ export function OwnerDashboard() {
                     locationSource: editingProperty.location_source,
                     locationConfirmed: editingProperty.location_confirmed,
                   }
-                : undefined
+                : editingDemoId && locationDraft
+                  ? locationDraft
+                  : undefined
             }
             onChange={handleLocationChange}
           />

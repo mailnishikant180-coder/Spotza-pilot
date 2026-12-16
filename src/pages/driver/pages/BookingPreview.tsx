@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, MapPin } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
@@ -61,6 +61,15 @@ export function BookingPreview() {
     useState<BookingDurationMode>('hourly');
   const [durationHours, setDurationHours] = useState<number>(3);
   const tapGuardRef = useRef(false);
+  const tapTimeoutRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (tapTimeoutRef.current !== null) {
+        window.clearTimeout(tapTimeoutRef.current);
+      }
+    };
+  }, []);
 
   if (!space) {
     return (
@@ -122,8 +131,12 @@ export function BookingPreview() {
         vehicleCategory: selectedVehicle?.category ?? 'car',
       },
     });
-    window.setTimeout(() => {
+    if (tapTimeoutRef.current !== null) {
+      window.clearTimeout(tapTimeoutRef.current);
+    }
+    tapTimeoutRef.current = window.setTimeout(() => {
       tapGuardRef.current = false;
+      tapTimeoutRef.current = null;
     }, 350);
   };
 

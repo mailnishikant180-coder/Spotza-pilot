@@ -100,6 +100,15 @@ export function ParkingDetails() {
   const [isSummaryModalOpen, setIsSummaryModalOpen] = useState(false);
   const [isSubmittingPreview, setIsSubmittingPreview] = useState(false);
   const tapGuardRef = useRef(false);
+  const tapTimeoutRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (tapTimeoutRef.current !== null) {
+        window.clearTimeout(tapTimeoutRef.current);
+      }
+    };
+  }, []);
 
   const space = parkingSpaces.find((item) => item.id === id);
   const liveListing = !space
@@ -334,9 +343,13 @@ export function ParkingDetails() {
     setCreatedPreviewBooking(previewItem);
     setIsSummaryModalOpen(true);
 
-    window.setTimeout(() => {
+    if (tapTimeoutRef.current !== null) {
+      window.clearTimeout(tapTimeoutRef.current);
+    }
+    tapTimeoutRef.current = window.setTimeout(() => {
       tapGuardRef.current = false;
       setIsSubmittingPreview(false);
+      tapTimeoutRef.current = null;
     }, 350);
   };
 

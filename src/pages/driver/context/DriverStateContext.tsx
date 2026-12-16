@@ -325,25 +325,29 @@ export function DriverStateProvider({ children }: { children: ReactNode }) {
 
   const toggleSavedParking = useCallback(
     (parkingId: string) => {
-      setSavedParkingIds((prev) => {
-        const exists = prev.includes(parkingId);
-        if (exists) {
-          notify(
-            'info',
-            'Removed from Saved',
-            'Demo parking space removed from your local saved list.'
-          );
-          return prev.filter((id) => id !== parkingId);
-        }
+      const exists = savedParkingIds.includes(parkingId);
+      setSavedParkingIds((prev) =>
+        exists
+          ? prev.filter((id) => id !== parkingId)
+          : prev.includes(parkingId)
+            ? prev
+            : [parkingId, ...prev]
+      );
+      if (exists) {
+        notify(
+          'info',
+          'Removed from Saved',
+          'Demo parking space removed from your local saved list.'
+        );
+      } else {
         notify(
           'success',
           'Saved Parking Spot',
           'Demo parking space added to your local saved list.'
         );
-        return [parkingId, ...prev];
-      });
+      }
     },
-    [notify]
+    [notify, savedParkingIds]
   );
 
   const removeSavedParking = useCallback(

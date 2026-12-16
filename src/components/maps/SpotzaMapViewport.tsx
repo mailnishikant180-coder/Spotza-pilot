@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -151,11 +152,37 @@ export function SpotzaMapViewport({
     moved: boolean;
   } | null>(null);
 
-  const center = isValidCoordinates(controlledCenter)
-    ? normalizeCoordinates(controlledCenter)
-    : internalCenter;
+  const controlledLat = isValidCoordinates(controlledCenter)
+    ? controlledCenter.latitude
+    : null;
+  const controlledLng = isValidCoordinates(controlledCenter)
+    ? controlledCenter.longitude
+    : null;
+
+  useEffect(() => {
+    if (
+      !onCenterChange &&
+      controlledLat !== null &&
+      controlledLng !== null
+    ) {
+      setInternalCenter(
+        normalizeCoordinates({ latitude: controlledLat, longitude: controlledLng })
+      );
+    }
+  }, [controlledLat, controlledLng, onCenterChange]);
+
+  useEffect(() => {
+    if (!onZoomChange && typeof controlledZoom === 'number') {
+      setInternalZoom(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, controlledZoom)));
+    }
+  }, [controlledZoom, onZoomChange]);
+
+  const center =
+    onCenterChange && isValidCoordinates(controlledCenter)
+      ? normalizeCoordinates(controlledCenter)
+      : internalCenter;
   const zoom =
-    typeof controlledZoom === 'number'
+    onZoomChange && typeof controlledZoom === 'number'
       ? Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, controlledZoom))
       : internalZoom;
 
@@ -333,6 +360,7 @@ export function SpotzaMapViewport({
         onPointerDown={handleCanvasPointerDown}
         onPointerMove={handleCanvasPointerMove}
         onPointerUp={handleCanvasPointerUp}
+        onPointerCancel={handleCanvasPointerUp}
         onPointerLeave={handleCanvasPointerUp}
         onClick={handleCanvasClick}
         className={cn(

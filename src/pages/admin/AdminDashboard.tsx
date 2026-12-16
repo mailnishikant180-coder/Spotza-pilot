@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
@@ -124,11 +124,24 @@ export function AdminDashboard() {
   const [driverPlatformFeePct, setDriverPlatformFeePct] = useState('5');
   const [gstOnFeesPct, setGstOnFeesPct] = useState('18');
   const [commissionPreviewSaved, setCommissionPreviewSaved] = useState(false);
+  const refreshTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (refreshTimerRef.current !== null) {
+        window.clearTimeout(refreshTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleRefreshMetrics = () => {
     setIsRefreshing(true);
-    window.setTimeout(() => {
+    if (refreshTimerRef.current !== null) {
+      window.clearTimeout(refreshTimerRef.current);
+    }
+    refreshTimerRef.current = window.setTimeout(() => {
       setIsRefreshing(false);
+      refreshTimerRef.current = null;
     }, 350);
   };
 

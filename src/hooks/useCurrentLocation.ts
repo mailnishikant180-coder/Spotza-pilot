@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FeatureFlagRow } from '@/src/types/database';
 import type {
   AccuracyQuality,
@@ -57,6 +57,7 @@ export function useCurrentLocation(
   options: UseCurrentLocationOptions = {}
 ): UseCurrentLocationResult {
   const supported = isGeolocationSupported();
+  const mountedRef = useRef(true);
   const [status, setStatus] = useState<GeolocationPermissionStatus>(() =>
     supported ? 'idle' : 'unsupported'
   );
@@ -72,14 +73,26 @@ export function useCurrentLocation(
       : 'This browser does not support Geolocation. Use manual location entry instead.'
   );
 
-  const geocodingGate = isPaidGeocodingEnabled(options.featureFlags);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const geocodingGate = useMemo(
+    () => isPaidGeocodingEnabled(options.featureFlags),
+    [options.featureFlags]
+  );
 
   const requestCurrentLocation = useCallback(async () => {
     if (!isGeolocationSupported()) {
-      setStatus('unsupported');
-      setErrorMessage(
-        'This browser does not support Geolocation. Use manual location entry instead.'
-      );
+      if (mountedRef.current) {
+        setStatus('unsupported');
+        setErrorMessage(
+          'This browser does not support Geolocation. Use manual location entry instead.'
+        );
+      }
       return null;
     }
 
@@ -90,28 +103,36 @@ export function useCurrentLocation(
 
     try {
       const location = await captureOneTimeGpsLocation();
+      if (!mountedRef.current) return null;
+
       setCapturedLocation(location);
       setStatus('granted');
 
       if (geocodingGate.allowed) {
         setIsGeocoding(true);
-        const geocodeOutcome = await reverseGeocodeWithGate(
-          {
-            latitude: location.latitude,
-            longitude: location.longitude,
-          },
-          {
-            featureFlags: options.featureFlags,
-            allowSessionCache: options.allowSessionCache,
-          }
-        );
-        setIsGeocoding(false);
+        try {
+          const geocodeOutcome = await reverseGeocodeWithGate(
+            {
+              latitude: location.latitude,
+              longitude: location.longitude,
+            },
+            {
+              featureFlags: options.featureFlags,
+              allowSessionCache: options.allowSessionCache,
+            }
+          );
+          if (!mountedRef.current) return null;
 
-        if (geocodeOutcome.ok && geocodeOutcome.data) {
-          setResolvedAddress(geocodeOutcome.data.formattedAddress);
-          setConfirmedLabel(geocodeOutcome.data.formattedAddress);
-        } else {
-          setConfirmedLabel('');
+          if (geocodeOutcome.ok && geocodeOutcome.data) {
+            setResolvedAddress(geocodeOutcome.data.formattedAddress);
+            setConfirmedLabel(geocodeOutcome.data.formattedAddress);
+          } else {
+            setConfirmedLabel('');
+          }
+        } finally {
+          if (mountedRef.current) {
+            setIsGeocoding(false);
+          }
         }
       } else {
         setConfirmedLabel('');
@@ -119,7 +140,9 @@ export function useCurrentLocation(
 
       return location;
     } catch (err) {
-      const gpsError = err as GpsCaptureError;
+      if (!mountedRef.current) return null;
+      const gpsError = (err ?? {}) as Partial<GpsCaptureError>;
+      setIsGeocoding(false);
       setStatus(gpsError.status ?? 'unavailable');
       setErrorMessage(
         gpsError.message ??
@@ -189,49 +212,83 @@ export function useCurrentLocation(
     ? getAccuracyQuality(capturedLocation.accuracyMeters)
     : null;
 
-  const accuracy: LocationAccuracy | null =
-    capturedLocation && accuracyQuality
-      ? {
-          meters: capturedLocation.accuracyMeters,
-          quality: accuracyQuality,
-          capturedAt: capturedLocation.capturedAt,
-        }
-      : null;
+  const accuracy = useMemo<LocationAccuracy | null>(
+    () =>
+      capturedLocation && accuracyQuality
+        ? {
+            meters: capturedLocation.accuracyMeters,
+            quality: accuracyQuality,
+            capturedAt: capturedLocation.capturedAt,
+          }
+        : null,
+    [accuracyQuality, capturedLocation]
+  );
 
-  const coordinates: Coordinates | null = capturedLocation
-    ? {
-        latitude: capturedLocation.latitude,
-        longitude: capturedLocation.longitude,
-      }
-    : null;
+  const coordinates = useMemo<Coordinates | null>(
+    () =>
+      capturedLocation
+        ? {
+            latitude: capturedLocation.latitude,
+            longitude: capturedLocation.longitude,
+          }
+        : null,
+    [capturedLocation]
+  );
 
-  const permissionState: LocationPermissionState = {
-    status,
-    isSupported: supported,
-    canRetry: status === 'timeout' || status === 'unavailable' || status === 'idle',
-    explanation: LOCATION_EXPLANATION,
-    errorMessage,
-  };
+  const permissionState = useMemo<LocationPermissionState>(
+    () => ({
+      status,
+      isSupported: supported,
+      canRetry:
+        status === 'timeout' || status === 'unavailable' || status === 'idle',
+      explanation: LOCATION_EXPLANATION,
+      errorMessage,
+    }),
+    [errorMessage, status, supported]
+  );
 
-  return {
-    status,
-    permissionState,
-    capturedLocation,
-    coordinates,
-    accuracy,
-    accuracyQuality,
-    resolvedAddress,
-    isGeocoding,
-    isGeocodingConfigured: geocodingGate.isEndpointConfigured,
-    isGeocodingAllowed: geocodingGate.allowed,
-    geocodingGateReason: geocodingGate.reason,
-    isLocationConfirmed,
-    confirmedLabel,
-    errorMessage,
-    isSupported: supported,
-    requestCurrentLocation,
-    confirmLocation,
-    setManualCoordinates,
-    clearLocation,
-  };
+  return useMemo<UseCurrentLocationResult>(
+    () => ({
+      status,
+      permissionState,
+      capturedLocation,
+      coordinates,
+      accuracy,
+      accuracyQuality,
+      resolvedAddress,
+      isGeocoding,
+      isGeocodingConfigured: geocodingGate.isEndpointConfigured,
+      isGeocodingAllowed: geocodingGate.allowed,
+      geocodingGateReason: geocodingGate.reason,
+      isLocationConfirmed,
+      confirmedLabel,
+      errorMessage,
+      isSupported: supported,
+      requestCurrentLocation,
+      confirmLocation,
+      setManualCoordinates,
+      clearLocation,
+    }),
+    [
+      accuracy,
+      accuracyQuality,
+      capturedLocation,
+      clearLocation,
+      confirmLocation,
+      confirmedLabel,
+      coordinates,
+      errorMessage,
+      geocodingGate.allowed,
+      geocodingGate.isEndpointConfigured,
+      geocodingGate.reason,
+      isGeocoding,
+      isLocationConfirmed,
+      permissionState,
+      requestCurrentLocation,
+      resolvedAddress,
+      setManualCoordinates,
+      status,
+      supported,
+    ]
+  );
 }

@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { Globe, MapPin, Search } from 'lucide-react';
 import { useAuth } from '@/src/app/AuthContext';
 import { Button, Input, Select, type SelectOption } from '@/src/components';
@@ -64,6 +64,18 @@ export function ParkingSearchBar({
     readonly ForwardGeocodeResult[]
   >([]);
   const [isLookingUpAddress, setIsLookingUpAddress] = useState(false);
+  const blurTimeoutRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (blurTimeoutRef.current !== null) {
+        window.clearTimeout(blurTimeoutRef.current);
+      }
+    };
+  }, []);
 
   const localSuggestions = useMemo(
     () => searchLocalNcrPresets(criteria.location).slice(0, 5),
@@ -89,6 +101,7 @@ export function ParkingSearchBar({
       featureFlags,
       allowSessionCache: false,
     });
+    if (!mountedRef.current) return;
     setIsLookingUpAddress(false);
 
     if (!outcome.ok) {
@@ -128,7 +141,13 @@ export function ParkingSearchBar({
             value={criteria.location}
             onFocus={() => setShowSuggestions(true)}
             onBlur={() => {
-              window.setTimeout(() => setShowSuggestions(false), 180);
+              if (blurTimeoutRef.current !== null) {
+                window.clearTimeout(blurTimeoutRef.current);
+              }
+              blurTimeoutRef.current = window.setTimeout(() => {
+                setShowSuggestions(false);
+                blurTimeoutRef.current = null;
+              }, 180);
             }}
             onChange={(e) => {
               setAddressLookupNotice(null);

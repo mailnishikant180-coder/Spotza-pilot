@@ -242,44 +242,53 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let mounted = true;
 
     const bootstrapSession = async () => {
-      const result = await restoreSupabaseAuthSession();
-      if (!mounted) return;
+      try {
+        const result = await restoreSupabaseAuthSession();
+        if (!mounted) return;
 
-      if (!result.ok) {
+        if (!result.ok) {
+          setAuthUser(null);
+          setLiveProfile(null);
+          setEnabledRoles(['driver']);
+          setAuthStatus('logged-out');
+          return;
+        }
+
+        if (result.data.isExpired) {
+          setAuthUser(null);
+          setLiveProfile(null);
+          setEnabledRoles(['driver']);
+          setAuthStatus('expired');
+          return;
+        }
+
+        if (result.data.user && result.data.session) {
+          setAuthUser(result.data.user);
+          setAuthStatus('authenticated');
+          await loadLiveAccountContext(result.data.user);
+        } else {
+          setAuthUser(null);
+          setLiveProfile(null);
+          setEnabledRoles(['driver']);
+          setAuthStatus('logged-out');
+          const [flagsRes, mapSettingRes] = await Promise.all([
+            getAllFeatureFlags(),
+            getPublicMapProviderSetting(),
+          ]);
+          if (mounted && flagsRes.ok) {
+            setFeatureFlags(flagsRes.data);
+          }
+          if (mounted && mapSettingRes.ok) {
+            setMapProviderSetting(mapSettingRes.data);
+          }
+        }
+      } catch {
+        if (!mounted) return;
         setAuthUser(null);
         setLiveProfile(null);
+        setLiveBusinessProfiles([]);
         setEnabledRoles(['driver']);
         setAuthStatus('logged-out');
-        return;
-      }
-
-      if (result.data.isExpired) {
-        setAuthUser(null);
-        setLiveProfile(null);
-        setEnabledRoles(['driver']);
-        setAuthStatus('expired');
-        return;
-      }
-
-      if (result.data.user && result.data.session) {
-        setAuthUser(result.data.user);
-        setAuthStatus('authenticated');
-        await loadLiveAccountContext(result.data.user);
-      } else {
-        setAuthUser(null);
-        setLiveProfile(null);
-        setEnabledRoles(['driver']);
-        setAuthStatus('logged-out');
-        const [flagsRes, mapSettingRes] = await Promise.all([
-          getAllFeatureFlags(),
-          getPublicMapProviderSetting(),
-        ]);
-        if (mounted && flagsRes.ok) {
-          setFeatureFlags(flagsRes.data);
-        }
-        if (mounted && mapSettingRes.ok) {
-          setMapProviderSetting(mapSettingRes.data);
-        }
       }
     };
 
@@ -303,7 +312,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       setAuthUser(session.user);
       setAuthStatus('authenticated');
-      void loadLiveAccountContext(session.user);
+      void loadLiveAccountContext(session.user).catch(() => {
+        if (!mounted) return;
+        setEnabledRoles(['driver']);
+      });
     });
 
     return () => {

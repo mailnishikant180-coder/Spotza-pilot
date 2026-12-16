@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Compass,
@@ -70,6 +70,21 @@ export function OwnerLocationEditor({
     isConfirmed: initialValue?.locationConfirmed ?? false,
   });
 
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const [isCustomCity, setIsCustomCity] = useState<boolean>(() => {
+    const initialCity = initialValue?.address?.city ?? '';
+    return (
+      initialCity.length > 0 &&
+      !CITY_OPTIONS.some((opt) => opt.value !== 'Other' && opt.value === initialCity)
+    );
+  });
   const [latInput, setLatInput] = useState(
     initialValue?.coordinates
       ? String(initialValue.coordinates.latitude)
@@ -105,6 +120,7 @@ export function OwnerLocationEditor({
   const handleApplyPreset = (presetId: string) => {
     const preset = DELHI_NCR_LOCALITY_PRESETS.find((item) => item.id === presetId);
     if (!preset) return;
+    setIsCustomCity(false);
     mapState.updateAddress({
       country: preset.country,
       state: preset.state,
@@ -122,7 +138,7 @@ export function OwnerLocationEditor({
 
   const handleCaptureCurrentGps = async () => {
     const captured = await gps.requestCurrentLocation();
-    if (!captured) return;
+    if (!captured || !mountedRef.current) return;
     const coords = {
       latitude: captured.latitude,
       longitude: captured.longitude,
@@ -265,12 +281,28 @@ export function OwnerLocationEditor({
           label="City *"
           options={CITY_OPTIONS}
           value={
-            CITY_OPTIONS.some((opt) => opt.value === mapState.address.city)
+            !isCustomCity &&
+            CITY_OPTIONS.some(
+              (opt) => opt.value !== 'Other' && opt.value === mapState.address.city
+            )
               ? mapState.address.city
               : 'Other'
           }
           onChange={(e) => {
             const val = e.target.value;
+            if (val === 'Other') {
+              setIsCustomCity(true);
+              mapState.updateAddress({
+                city: CITY_OPTIONS.some(
+                  (opt) =>
+                    opt.value !== 'Other' && opt.value === mapState.address.city
+                )
+                  ? ''
+                  : mapState.address.city,
+              });
+              return;
+            }
+            setIsCustomCity(false);
             const autoState =
               val === 'Delhi'
                 ? 'Delhi'
@@ -280,11 +312,23 @@ export function OwnerLocationEditor({
                     ? 'Uttar Pradesh'
                     : mapState.address.state;
             mapState.updateAddress({
-              city: val === 'Other' ? '' : val,
+              city: val,
               state: autoState,
             });
           }}
         />
+        {(isCustomCity ||
+          !CITY_OPTIONS.some(
+            (opt) => opt.value !== 'Other' && opt.value === mapState.address.city
+          )) && (
+          <Input
+            label="Specify City *"
+            placeholder="e.g. Bengaluru"
+            value={mapState.address.city}
+            onChange={(e) => mapState.updateAddress({ city: e.target.value })}
+            required
+          />
+        )}
         <Input
           label="PIN Code *"
           placeholder="e.g. 110019"

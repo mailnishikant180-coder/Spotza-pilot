@@ -820,6 +820,7 @@ export function BusinessDashboard() {
           )}
 
           <OwnerLocationEditor
+            key={editingProperty?.id ?? editingDemoId ?? 'new-business-property'}
             initialValue={
               editingProperty
                 ? {
