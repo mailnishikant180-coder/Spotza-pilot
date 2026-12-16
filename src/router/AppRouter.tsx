@@ -42,6 +42,8 @@ import { PrivacyPolicyPage } from '@/src/pages/public/PrivacyPolicyPage';
 import { PublicLayout } from '@/src/pages/public/PublicLayout';
 import { RoleSelectionPage } from '@/src/pages/public/RoleSelectionPage';
 import { TermsPage } from '@/src/pages/public/TermsPage';
+import { NotificationsCenterPage } from '@/src/pages/public/NotificationsCenterPage';
+import { NotificationSettingsPage } from '@/src/pages/public/NotificationSettingsPage';
 import { RouteGuard } from './RouteGuard';
 
 function AuthenticatedRoleSelectionRoute() {
@@ -117,9 +119,11 @@ export function AppRouter() {
           />
         </Route>
 
-        {/* Protected Account Profile Management */}
+        {/* Protected Account Profile Management & Notifications */}
         <Route element={<RouteGuard accessLevel="protected" namespace="public" />}>
           <Route path={AUTH_ROUTES.ACCOUNT} element={<AccountProfilePage />} />
+          <Route path="/notifications" element={<NotificationsCenterPage />} />
+          <Route path="/notifications/settings" element={<NotificationSettingsPage />} />
         </Route>
 
         {/* Driver Interface Namespace (Structure 03) */}
