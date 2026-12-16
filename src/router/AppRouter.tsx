@@ -13,10 +13,12 @@ import {
 import { AdminDashboard } from '@/src/pages/admin/AdminDashboard';
 import { AdminFeatureSettingsPage } from '@/src/pages/admin/AdminFeatureSettingsPage';
 import { BusinessDashboard } from '@/src/pages/business-partner/BusinessDashboard';
+import { BusinessEarningsPage } from '@/src/pages/business-partner/BusinessEarningsPage';
 import { BusinessLayout } from '@/src/pages/business-partner/BusinessLayout';
 import { BusinessProfile } from '@/src/pages/business-partner/BusinessProfile';
 import { DriverLayout } from '@/src/pages/driver/DriverLayout';
 import { BookingPreview } from '@/src/pages/driver/pages/BookingPreview';
+import { PaymentSelectionPage } from '@/src/pages/driver/pages/PaymentSelectionPage';
 import { DriverHome } from '@/src/pages/driver/pages/DriverHome';
 import { DriverProfile } from '@/src/pages/driver/pages/DriverProfile';
 import { MyBookings } from '@/src/pages/driver/pages/MyBookings';
@@ -25,6 +27,7 @@ import { ParkingResults } from '@/src/pages/driver/pages/ParkingResults';
 import { SavedParking } from '@/src/pages/driver/pages/SavedParking';
 import { VehicleManagement } from '@/src/pages/driver/pages/VehicleManagement';
 import { OwnerDashboard } from '@/src/pages/individual-owner/OwnerDashboard';
+import { OwnerEarningsPage } from '@/src/pages/individual-owner/OwnerEarningsPage';
 import { OwnerLayout } from '@/src/pages/individual-owner/OwnerLayout';
 import { OwnerProfile } from '@/src/pages/individual-owner/OwnerProfile';
 import { AboutPage } from '@/src/pages/public/AboutPage';
@@ -133,6 +136,7 @@ export function AppRouter() {
             <Route path="search" element={<ParkingResults />} />
             <Route path="parking/:id" element={<ParkingDetails />} />
             <Route path="parking/:id/preview" element={<BookingPreview />} />
+            <Route path="parking/:id/payment" element={<PaymentSelectionPage />} />
             <Route path="bookings" element={<MyBookings />} />
             <Route path="saved" element={<SavedParking />} />
             <Route path="vehicles" element={<VehicleManagement />} />
@@ -156,6 +160,7 @@ export function AppRouter() {
           >
             <Route index element={<OwnerDashboard />} />
             <Route path="profile" element={<OwnerProfile />} />
+            <Route path="earnings" element={<OwnerEarningsPage />} />
             <Route
               path="*"
               element={<Navigate to={OWNER_ROUTES.DASHBOARD} replace />}
@@ -175,6 +180,7 @@ export function AppRouter() {
           >
             <Route index element={<BusinessDashboard />} />
             <Route path="profile" element={<BusinessProfile />} />
+            <Route path="earnings" element={<BusinessEarningsPage />} />
             <Route
               path="*"
               element={<Navigate to={BUSINESS_ROUTES.DASHBOARD} replace />}
@@ -186,6 +192,7 @@ export function AppRouter() {
           >
             <Route index element={<BusinessDashboard />} />
             <Route path="profile" element={<BusinessProfile />} />
+            <Route path="earnings" element={<BusinessEarningsPage />} />
             <Route
               path="*"
               element={<Navigate to={BUSINESS_ROUTES.ALIAS_DASHBOARD} replace />}

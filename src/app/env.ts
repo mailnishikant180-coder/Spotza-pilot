@@ -42,5 +42,7 @@ export const env: PublicEnvConfig = {
   googleMapsApiKey: normalizeEnvValue(import.meta.env?.VITE_GOOGLE_MAPS_API_KEY),
   mapboxAccessToken: normalizeEnvValue(import.meta.env?.VITE_MAPBOX_ACCESS_TOKEN),
   supabaseUrl: normalizeEnvValue(import.meta.env?.VITE_SUPABASE_URL),
-  supabaseAnonKey: normalizeEnvValue(import.meta.env?.VITE_SUPABASE_ANON_KEY),
+  supabaseAnonKey:
+    normalizeEnvValue(import.meta.env?.VITE_SUPABASE_PUBLISHABLE_KEY) ||
+    normalizeEnvValue(import.meta.env?.VITE_SUPABASE_ANON_KEY),
 };

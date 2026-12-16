@@ -43,6 +43,7 @@ export const DRIVER_ROUTES = {
   SEARCH: '/driver/search',
   DETAILS: '/driver/parking/:id',
   BOOKING_PREVIEW: '/driver/parking/:id/preview',
+  PAYMENT: '/driver/parking/:id/payment',
   BOOKINGS: '/driver/bookings',
   SAVED: '/driver/saved',
   VEHICLES: '/driver/vehicles',
@@ -55,6 +56,7 @@ export const DRIVER_ROUTES = {
 export const OWNER_ROUTES = {
   DASHBOARD: '/owner',
   PROFILE: '/owner/profile',
+  EARNINGS: '/owner/earnings',
 } as const;
 
 /**
@@ -63,8 +65,10 @@ export const OWNER_ROUTES = {
 export const BUSINESS_ROUTES = {
   DASHBOARD: '/partner',
   PROFILE: '/partner/profile',
+  EARNINGS: '/partner/earnings',
   ALIAS_DASHBOARD: '/business',
   ALIAS_PROFILE: '/business/profile',
+  ALIAS_EARNINGS: '/business/earnings',
 } as const;
 
 /**

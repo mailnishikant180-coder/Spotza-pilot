@@ -9,7 +9,6 @@ import {
   Container,
   EmptyState,
   Input,
-  Modal,
   Select,
   type SelectOption,
 } from '@/src/components';
@@ -18,7 +17,6 @@ import { BookingSummary } from '../components/BookingSummary';
 import { VehicleSelector } from '../components/VehicleSelector';
 import { useDriverState } from '../context/DriverStateContext';
 import type { BookingDurationMode } from '../types/driver.types';
-import { calculateEstimatedBookingPrice } from '../utils/parkingFilters';
 
 const TIME_OPTIONS: readonly SelectOption[] = [
   { value: '08:00', label: '08:00 AM' },
@@ -48,7 +46,6 @@ export function BookingPreview() {
     vehicles,
     defaultVehicle,
     searchCriteria,
-    addDemoPreviewBooking,
   } = useDriverState();
 
   const space = parkingSpaces.find((item) => item.id === id);
@@ -61,7 +58,6 @@ export function BookingPreview() {
   const [durationMode, setDurationMode] =
     useState<BookingDurationMode>('hourly');
   const [durationHours, setDurationHours] = useState<number>(3);
-  const [isPreviewNoticeOpen, setIsPreviewNoticeOpen] = useState(false);
   const tapGuardRef = useRef(false);
 
   if (!space) {
@@ -109,41 +105,7 @@ export function BookingPreview() {
       return;
     }
     tapGuardRef.current = true;
-
-    const estimate = calculateEstimatedBookingPrice(
-      space.hourlyRate,
-      space.dailyCap,
-      durationHours,
-      durationMode,
-      space.monthlyRate
-    );
-
-    addDemoPreviewBooking({
-      parkingId: space.id,
-      parkingName: space.name,
-      area: space.area,
-      address: space.address,
-      dateLabel: `${entryDate} (Demo Preview)`,
-      timeRangeLabel:
-        durationMode === 'monthly'
-          ? 'Monthly Demo Pass'
-          : `From ${entryTime} · ${durationHours}h`,
-      durationLabel:
-        durationMode === 'monthly'
-          ? '1 Month'
-          : durationMode === 'daily'
-            ? '24 hours (Daily Cap)'
-            : `${durationHours} ${durationHours === 1 ? 'hour' : 'hours'}`,
-      durationHours,
-      vehicleLabel: selectedVehicle
-        ? selectedVehicle.label
-        : 'Default Demo Vehicle',
-      hourlyRate: space.hourlyRate,
-      estimatedTotal: estimate.total,
-    });
-
-    setIsPreviewNoticeOpen(true);
-
+    navigate(`/driver/parking/${space.id}/payment`);
     window.setTimeout(() => {
       tapGuardRef.current = false;
     }, 350);
@@ -261,49 +223,11 @@ export function BookingPreview() {
             onClick={handleContinuePreview}
           >
             {space.availabilityStatus === 'full'
-              ? 'Demo Listing Marked Full'
-              : 'Book Parking (Preview)'}
+              ? 'Listing Currently Full'
+              : 'Proceed to Payment Selection'}
           </Button>
         </div>
       </div>
-
-      <Modal
-        isOpen={isPreviewNoticeOpen}
-        onClose={() => setIsPreviewNoticeOpen(false)}
-        title="Booking Functionality Not Connected"
-        description="Structure 03 provides frontend interface preview only."
-        footer={
-          <>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setIsPreviewNoticeOpen(false)}
-            >
-              Stay on Preview
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => {
-                setIsPreviewNoticeOpen(false);
-                navigate(DRIVER_ROUTES.BOOKINGS);
-              }}
-            >
-              View Demo Bookings
-            </Button>
-          </>
-        }
-      >
-        <p className="text-sm leading-relaxed text-[var(--spotza-text-secondary)]">
-          No live reservation was created and no payment was processed for{' '}
-          <strong className="text-[var(--spotza-deep-forest)]">
-            {space.name}
-          </strong>
-          . A frontend demo preview entry was added to My Bookings; real booking
-          confirmation and payment workflows are intentionally deferred to later
-          structures.
-        </p>
-      </Modal>
     </Container>
   );
 }
