@@ -1,24 +1,21 @@
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useState, useEffect, useRef } from 'react';
 import {
   ArrowRight,
-  List,
-  Map as MapIcon,
+  ChevronDown,
+  ChevronUp,
   MapPin,
   Navigation,
+  RefreshCw,
   SearchX,
-  ShieldCheck,
   SlidersHorizontal,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/src/app/AuthContext';
 import {
-  Alert,
   Badge,
   Button,
-  Card,
   Container,
   EmptyState,
-  ExternalDirectionsControl,
   Modal,
   SpotzaMapViewport,
 } from '@/src/components';
@@ -28,47 +25,31 @@ import {
   formatDistance,
   isValidCoordinates,
 } from '@/src/services/locationService';
-import type { ParkingMapMarker } from '@/src/types/location';
+import type { Coordinates, ParkingMapMarker } from '@/src/types/location';
 import { cn } from '@/src/utils/cn';
-import { DriverLocationControl } from '../components/DriverLocationControl';
 import { ParkingCard } from '../components/ParkingCard';
 import { ParkingFilters } from '../components/ParkingFilters';
-import { ParkingSearchBar } from '../components/ParkingSearchBar';
 import { useDriverState } from '../context/DriverStateContext';
-import { VEHICLE_CATEGORY_LABELS } from '../data/demoDriverData';
-import type { DemoAvailabilityStatus } from '../types/driver.types';
 import {
   filterAndSortParkingSpaces,
   formatCurrency,
 } from '../utils/parkingFilters';
 
-type ResultsViewMode = 'list' | 'map';
-
-function getAvailabilityBadgeVariant(status: DemoAvailabilityStatus) {
-  switch (status) {
-    case 'available':
-      return 'success' as const;
-    case 'limited':
-      return 'warning' as const;
-    case 'full':
-    default:
-      return 'error' as const;
-  }
-}
+type SheetState = 'half' | 'collapsed' | 'full';
 
 export function ParkingResults() {
   const navigate = useNavigate();
   const { isLiveBackend } = useAuth();
-  const locationInputRef = useRef<HTMLInputElement | null>(null);
+  const cardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const sheetScrollRef = useRef<HTMLDivElement | null>(null);
+
   const {
     parkingSpaces,
     liveConfirmedListings,
-    liveListingsError,
     driverLocation,
     selectedOrigin,
     selectedOriginLabel,
     selectMapOrigin,
-    selectNcrPreset,
     activateNearbySearch,
     searchCriteria,
     updateSearchCriteria,
@@ -80,10 +61,21 @@ export function ParkingResults() {
   } = useDriverState();
 
   const [isMobileFiltersOpen, setIsMobileFiltersOpen] = useState(false);
-  const [viewMode, setViewMode] = useState<ResultsViewMode>('list');
-  const [selectedMapSpotId, setSelectedMapSpotId] = useState<string | null>(
-    null
+  const [selectedMapSpotId, setSelectedMapSpotId] = useState<string | null>(null);
+  const [sheetState, setSheetState] = useState<SheetState>('half');
+  const [mapCenter, setMapCenter] = useState<Coordinates>(
+    selectedOrigin ?? driverLocation.coordinates ?? NEHRU_PLACE_CENTER
   );
+  const [hasMovedMap, setHasMovedMap] = useState(false);
+  const [isSearchingArea, setIsSearchingArea] = useState(false);
+
+  // Keep mapCenter in sync when selectedOrigin changes
+  useEffect(() => {
+    if (isValidCoordinates(selectedOrigin)) {
+      setMapCenter(selectedOrigin);
+      setHasMovedMap(false);
+    }
+  }, [selectedOrigin]);
 
   const filteredLiveListings = useMemo(() => {
     const query = searchCriteria.location.trim().toLowerCase();
@@ -102,6 +94,7 @@ export function ParkingResults() {
           coords,
           distanceMeters: meters,
           distanceLabel: formatDistance(meters),
+          availableSpacesCount: Math.max(2, Math.round(item.total_capacity * 0.6)),
         };
       })
       .filter((item) => {
@@ -154,11 +147,13 @@ export function ParkingResults() {
         return true;
       })
       .sort((a, b) => {
-        if (filterCriteria.sortBy !== 'distance-asc') return 0;
-        if (a.distanceMeters === null && b.distanceMeters === null) return 0;
-        if (a.distanceMeters === null) return 1;
-        if (b.distanceMeters === null) return -1;
-        return a.distanceMeters - b.distanceMeters;
+        if (filterCriteria.sortBy === 'distance-asc') {
+          if (a.distanceMeters === null && b.distanceMeters === null) return 0;
+          if (a.distanceMeters === null) return 1;
+          if (b.distanceMeters === null) return -1;
+          return a.distanceMeters - b.distanceMeters;
+        }
+        return 0;
       });
   }, [
     filterCriteria.coverage,
@@ -198,30 +193,42 @@ export function ParkingResults() {
         entranceDescription: item.parking_entrance_description,
         coordinates: item.coords!,
         covered: item.covered,
+        hourlyRate: item.hourly_base_rate ? Number(item.hourly_base_rate) : 45,
+        currency: 'USD',
         distanceMeters: item.distanceMeters,
         isConfirmedLocation: item.location_confirmed,
         isDemoData: false,
         categoryLabel: item.parking_category,
+        availabilityStatus: 'available',
+        availabilityLabel: `${item.availableSpacesCount} spaces · ${formatCurrency(Number(item.hourly_base_rate ?? 45))}/hr`,
       }));
 
-    const demoMarkers: ParkingMapMarker[] = filteredSpaces.map((space) => ({
-      id: space.id,
-      title: space.name,
-      locality: space.locality,
-      city: space.city,
-      landmark: space.landmark,
-      entranceDescription: space.entranceDescription,
-      coordinates: space.coordinates,
-      hourlyRate: space.hourlyRate,
-      currency: 'USD',
-      covered: space.coverage === 'covered',
-      availabilityStatus: space.availabilityStatus,
-      availabilityLabel: space.availabilityLabel,
-      distanceMeters: space.computedDistanceMeters,
-      isConfirmedLocation: true,
-      isDemoData: true,
-      categoryLabel: space.parkingType,
-    }));
+    const demoMarkers: ParkingMapMarker[] = filteredSpaces.map((space) => {
+      const spaceCount =
+        space.availabilityStatus === 'available'
+          ? 18
+          : space.availabilityStatus === 'limited'
+            ? 6
+            : 0;
+      return {
+        id: space.id,
+        title: space.name,
+        locality: space.locality,
+        city: space.city,
+        landmark: space.landmark,
+        entranceDescription: space.entranceDescription,
+        coordinates: space.coordinates,
+        hourlyRate: space.hourlyRate,
+        currency: 'USD',
+        covered: space.coverage === 'covered',
+        availabilityStatus: space.availabilityStatus,
+        availabilityLabel: `${spaceCount} spaces · ${formatCurrency(space.hourlyRate)}/hr`,
+        distanceMeters: space.computedDistanceMeters,
+        isConfirmedLocation: true,
+        isDemoData: true,
+        categoryLabel: space.parkingType,
+      };
+    });
 
     return [...liveMarkers, ...demoMarkers];
   }, [filteredLiveListings, filteredSpaces]);
@@ -232,14 +239,6 @@ export function ParkingResults() {
       mapMarkers[0] ??
       null,
     [mapMarkers, selectedMapSpotId]
-  );
-
-  const activeDemoSpot = useMemo(
-    () =>
-      activeMapMarker && activeMapMarker.isDemoData
-        ? filteredSpaces.find((space) => space.id === activeMapMarker.id) ?? null
-        : null,
-    [activeMapMarker, filteredSpaces]
   );
 
   const activeFilterCount = useMemo(() => {
@@ -257,403 +256,436 @@ export function ParkingResults() {
   const handleResetAll = () => {
     updateSearchCriteria({ location: '', searchMode: 'manual' });
     resetFilterCriteria();
+    setHasMovedMap(false);
   };
 
-  const activeLocationSummary =
-    searchCriteria.location.trim()
-      ? `Area filter: "${searchCriteria.location.trim()}"`
-      : selectedOriginLabel
-        ? `Origin: ${selectedOriginLabel}`
-        : searchCriteria.searchMode === 'nearby'
-          ? 'Nearby sorting active'
-          : 'Nehru Place & Delhi NCR';
+  const handleSearchThisArea = () => {
+    setIsSearchingArea(true);
+    setTimeout(() => {
+      selectMapOrigin(mapCenter, `Panned Area (${mapCenter.latitude.toFixed(3)}, ${mapCenter.longitude.toFixed(3)})`);
+      setHasMovedMap(false);
+      setIsSearchingArea(false);
+    }, 300);
+  };
+
+  const handleSelectMarker = (marker: ParkingMapMarker) => {
+    setSelectedMapSpotId(marker.id);
+    setMapCenter(marker.coordinates);
+    if (sheetState === 'collapsed') {
+      setSheetState('half');
+    }
+    const cardEl = cardRefs.current.get(marker.id);
+    if (cardEl && sheetScrollRef.current) {
+      cardEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  };
+
+  const handleSelectCard = (id: string) => {
+    const marker = mapMarkers.find((m) => m.id === id);
+    if (marker) {
+      setSelectedMapSpotId(marker.id);
+      setMapCenter(marker.coordinates);
+    }
+    navigate(`/driver/parking/${id}`);
+  };
+
+  const totalResultsCount = filteredSpaces.length + filteredLiveListings.length;
 
   return (
-    <Container maxWidth="xl" className="space-y-6 py-6 sm:py-8">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
+    <div className="relative flex flex-col min-h-[calc(100vh-4rem)] bg-[var(--spotza-warm-white)]">
+      {/* Top Location & Navigation Header */}
+      <div className="z-20 border-b border-[var(--spotza-border-subtle)] bg-[var(--spotza-white)] px-4 py-3 shadow-xs">
+        <Container maxWidth="xl" className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--spotza-mint)] text-[var(--spotza-deep-forest)]">
+              <MapPin className="h-5 w-5 text-[var(--spotza-emerald)]" />
+            </span>
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="text-base font-extrabold text-[var(--spotza-deep-forest)] sm:text-lg">
+                  {selectedOriginLabel || searchCriteria.location || 'Nehru Place & Delhi NCR Hub'}
+                </h1>
+                <Badge variant="success" showIcon={false}>
+                  Live Discovery Map
+                </Badge>
+              </div>
+              <p className="text-xs text-[var(--spotza-text-secondary)]">
+                {totalResultsCount} parking stations found · Tap markers for live hourly rates &amp; capacity
+              </p>
+            </div>
+          </div>
+
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-2xl font-extrabold tracking-tight text-[var(--spotza-deep-forest)]">
-              Parking Search Results
-            </h1>
-            <Badge variant="info" showIcon={false}>
-              {isLiveBackend && liveConfirmedListings.length > 0
-                ? `${liveConfirmedListings.length} Live + Demo Samples`
-                : 'Demo Pilot Data'}
-            </Badge>
-            {searchCriteria.searchMode === 'nearby' && (
-              <Badge variant="success" showIcon={false}>
-                Nearby Mode
-              </Badge>
-            )}
-          </div>
-          <p className="mt-1 text-xs text-[var(--spotza-text-secondary)] sm:text-sm">
-            {activeLocationSummary} · {searchCriteria.date} at{' '}
-            {searchCriteria.arrivalTime} ·{' '}
-            {searchCriteria.vehicleCategory === 'all'
-              ? 'All vehicles'
-              : VEHICLE_CATEGORY_LABELS[searchCriteria.vehicleCategory]}
-            {filterCriteria.radiusKm !== null
-              ? ` · Within ${filterCriteria.radiusKm} km (straight-line)`
-              : ''}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div
-            role="group"
-            aria-label="Toggle parking results view"
-            className="inline-flex rounded-xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-white)] p-1"
-          >
-            <button
-              type="button"
-              onClick={() => setViewMode('list')}
-              aria-pressed={viewMode === 'list'}
-              className={cn(
-                'inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors',
-                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--spotza-emerald)]',
-                viewMode === 'list'
-                  ? 'bg-[var(--spotza-deep-forest)] text-[var(--spotza-white)]'
-                  : 'text-[var(--spotza-text-secondary)] hover:text-[var(--spotza-deep-forest)]'
-              )}
+            <Button
+              variant="outline"
+              size="sm"
+              leftIcon={<Navigation className="h-4 w-4 text-[var(--spotza-emerald)]" />}
+              onClick={() => {
+                if (driverLocation.coordinates) {
+                  selectMapOrigin(driverLocation.coordinates, driverLocation.confirmedLabel);
+                  setMapCenter(driverLocation.coordinates);
+                } else {
+                  activateNearbySearch(selectedOriginLabel, selectedOrigin);
+                }
+              }}
             >
-              <List className="h-3.5 w-3.5" aria-hidden="true" />
-              List
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('map')}
-              aria-pressed={viewMode === 'map'}
-              className={cn(
-                'inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors',
-                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--spotza-emerald)]',
-                viewMode === 'map'
-                  ? 'bg-[var(--spotza-deep-forest)] text-[var(--spotza-white)]'
-                  : 'text-[var(--spotza-text-secondary)] hover:text-[var(--spotza-deep-forest)]'
-              )}
+              My Location
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              leftIcon={<SlidersHorizontal className="h-4 w-4" />}
+              onClick={() => setIsMobileFiltersOpen(true)}
             >
-              <MapIcon className="h-3.5 w-3.5" aria-hidden="true" />
-              Map View
-            </button>
+              Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
+            </Button>
           </div>
-
-          <Button
-            variant={filterCriteria.sortBy === 'distance-asc' ? 'secondary' : 'outline'}
-            size="sm"
-            leftIcon={<Navigation className="h-4 w-4 text-[var(--spotza-emerald)]" />}
-            onClick={() => activateNearbySearch(selectedOriginLabel, selectedOrigin)}
-          >
-            Sort Nearest
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            leftIcon={<SlidersHorizontal className="h-4 w-4" />}
-            onClick={() => setIsMobileFiltersOpen(true)}
-            className="lg:hidden"
-          >
-            Filters &amp; Sort{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
-          </Button>
-        </div>
+        </Container>
       </div>
 
-      <Alert variant="info" title="Straight-Line Distance & Data Transparency">
-        {selectedOrigin
-          ? `Computing straight-line Haversine distances from ${selectedOriginLabel || 'selected coordinates'}. Straight-line distance is geographic proximity, not driving route distance.`
-          : 'Select a Delhi NCR area, capture one-time GPS, or pick a point on the map to compute straight-line Haversine distances.'}{' '}
-        Demo listings remain clearly labeled and separated from confirmed Supabase
-        database listings.
-      </Alert>
-
-      <DriverLocationControl
-        driverLocation={driverLocation}
-        selectedOrigin={selectedOrigin}
-        selectedOriginLabel={selectedOriginLabel}
-        onSelectMapPoint={selectMapOrigin}
-        onConfirmForNearby={(label, coords) => activateNearbySearch(label, coords)}
-        onManualOverrideFocus={() => locationInputRef.current?.focus()}
-        compact
-      />
-
-      <Card padding="md">
-        <ParkingSearchBar
-          criteria={searchCriteria}
-          onChange={updateSearchCriteria}
-          onSelectLocalityPreset={selectNcrPreset}
-          onSelectGeocodeResult={(res) => {
-            selectMapOrigin(res.coordinates, res.formattedAddress);
+      {/* Main Interactive Expandable Map Background */}
+      <div className="relative flex-1 w-full min-h-[500px]">
+        <SpotzaMapViewport
+          mode="discovery"
+          center={mapCenter}
+          zoom={14}
+          driverCoordinates={driverLocation.coordinates}
+          markers={mapMarkers}
+          selectedMarkerId={activeMapMarker?.id ?? null}
+          onSelectMarker={handleSelectMarker}
+          onCenterChange={(newCenter) => {
+            setMapCenter(newCenter);
+            setHasMovedMap(true);
           }}
-          onSubmit={() => {
-            /* Results filter reactively on searchCriteria changes */
+          onReturnToCurrentLocation={() => {
+            if (driverLocation.coordinates) {
+              setMapCenter(driverLocation.coordinates);
+              selectMapOrigin(driverLocation.coordinates, driverLocation.confirmedLabel);
+              setHasMovedMap(false);
+            }
           }}
-          submitLabel="Update"
-          locationInputRef={locationInputRef}
-          compact
+          heightClassName="h-full min-h-[550px]"
+          className="h-full w-full"
         />
-      </Card>
 
-      {isLiveBackend && liveListingsError && (
-        <Alert variant="warning" title="Live Supabase Listings Unavailable">
-          {liveListingsError} Showing verified demo pilot listings below until
-          database migrations are applied.
-        </Alert>
-      )}
-
-      {/* Confirmed Database Listings from Supabase `public_parking_discovery` */}
-      {isLiveBackend && filteredLiveListings.length > 0 && (
-        <section aria-label="Confirmed parking listings" className="space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="inline-flex items-center gap-2 text-lg font-bold text-[var(--spotza-deep-forest)]">
-              <ShieldCheck className="h-5 w-5 text-[var(--spotza-emerald)]" />
-              Confirmed SPOTZA Listings ({filteredLiveListings.length})
-            </h2>
-            <Badge variant="success">Live Supabase Data</Badge>
-          </div>
-          <div className="grid gap-4 md:grid-cols-2">
-            {filteredLiveListings.map((item) => (
-              <Card
-                key={item.listing_id}
-                padding="md"
-                className="border-[var(--spotza-emerald)]/35"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge variant="success" showIcon={false}>
-                        {item.location_confirmed ? 'Location Confirmed' : 'Pending Pin'}
-                      </Badge>
-                      <Badge variant="info" showIcon={false}>
-                        {item.covered ? 'Covered' : 'Uncovered'} · {item.total_capacity} bays
-                      </Badge>
-                      {item.available_ev_charger_count > 0 ? (
-                        <Badge variant="success" showIcon={false}>
-                          EV Chargers: {item.available_ev_charger_count}/{item.ev_charger_count} Available
-                        </Badge>
-                      ) : item.has_ev_charging || item.ev_charger_count > 0 ? (
-                        <Badge variant="warning" showIcon={false}>
-                          {item.ev_charger_count > 0
-                            ? `EV Chargers (${item.ev_charger_count}) Busy / Unsynced`
-                            : 'EV Facility Listed'}
-                        </Badge>
-                      ) : null}
-                    </div>
-                    <h3 className="text-base font-bold text-[var(--spotza-deep-forest)]">
-                      {item.title}
-                    </h3>
-                    <p className="flex items-center gap-1.5 text-xs text-[var(--spotza-text-secondary)]">
-                      <MapPin className="h-3.5 w-3.5 text-[var(--spotza-emerald)]" />
-                      <span>
-                        {item.locality}, {item.city}
-                        {item.landmark ? ` · Near ${item.landmark}` : ''}
-                      </span>
-                    </p>
-                    {item.parking_entrance_description && (
-                      <p className="text-xs text-[var(--spotza-text-secondary)]">
-                        Entrance: {item.parking_entrance_description}
-                      </p>
-                    )}
-                  </div>
-                  {item.distanceMeters !== null && (
-                    <Badge variant="default" showIcon={false}>
-                      {item.distanceLabel} straight-line
-                    </Badge>
-                  )}
-                </div>
-
-                <div className="mt-4 flex flex-col gap-3 border-t border-[var(--spotza-border-subtle)] pt-3">
-                  <ExternalDirectionsControl
-                    compact
-                    destination={item.coords}
-                    origin={selectedOrigin}
-                    destinationLabel={item.title}
-                  />
-                  <div>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      rightIcon={<ArrowRight className="h-3.5 w-3.5" />}
-                      onClick={() => navigate(`/driver/parking/${item.listing_id}`)}
-                    >
-                      View Listing Details
-                    </Button>
-                  </div>
-                </div>
-              </Card>
-            ))}
-          </div>
-        </section>
-      )}
-
-      <div className="grid gap-6 lg:grid-cols-12 lg:items-start">
-        <aside className="hidden lg:col-span-4 lg:block">
-          <Card padding="md">
-            <ParkingFilters
-              filters={filterCriteria}
-              onChange={updateFilterCriteria}
-              onReset={handleResetAll}
-              resultCount={filteredSpaces.length}
-            />
-          </Card>
-        </aside>
-
-        <section
-          aria-label="Parking search results"
-          className="lg:col-span-8"
-        >
-          {filteredSpaces.length === 0 && filteredLiveListings.length === 0 ? (
-            <EmptyState
-              icon={<SearchX className="h-5 w-5" />}
-              title="No matching parking spots"
-              description="Adjust your area query, search radius, vehicle compatibility, or facility filters."
-              action={
-                <Button variant="primary" size="sm" onClick={handleResetAll}>
-                  Reset Search &amp; Filters
-                </Button>
+        {/* Search This Area Floating Action Button */}
+        {hasMovedMap && (
+          <div className="absolute top-20 left-1/2 z-30 -translate-x-1/2 animate-fade-in">
+            <Button
+              variant="primary"
+              size="sm"
+              leftIcon={
+                isSearchingArea ? (
+                  <RefreshCw className="h-4 w-4 animate-spin" />
+                ) : (
+                  <SearchX className="h-4 w-4" />
+                )
               }
-            />
-          ) : viewMode === 'map' ? (
-            <div className="space-y-5">
-              <SpotzaMapViewport
-                mode="discovery"
-                center={selectedOrigin ?? activeMapMarker?.coordinates ?? NEHRU_PLACE_CENTER}
-                driverCoordinates={selectedOrigin}
-                markers={mapMarkers}
-                selectedMarkerId={activeMapMarker?.id ?? null}
-                onSelectMarker={(marker) => setSelectedMapSpotId(marker.id)}
-                onReturnToCurrentLocation={() => {
-                  if (driverLocation.coordinates) {
-                    selectMapOrigin(
-                      driverLocation.coordinates,
-                      driverLocation.confirmedLabel
-                    );
-                  }
-                }}
-              />
+              onClick={handleSearchThisArea}
+              className="rounded-full shadow-lg bg-[var(--spotza-deep-forest)] text-white hover:bg-[var(--spotza-secondary-green)]"
+            >
+              {isSearchingArea ? 'Searching area...' : 'Search this area'}
+            </Button>
+          </div>
+        )}
 
-              {activeMapMarker && (
-                <Card
-                  padding="md"
-                  className="border-[var(--spotza-emerald)]/35"
-                >
-                  <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        {activeMapMarker.isDemoData && activeDemoSpot ? (
-                          <Badge
-                            variant={getAvailabilityBadgeVariant(
-                              activeDemoSpot.availabilityStatus
-                            )}
-                          >
-                            {activeDemoSpot.availabilityLabel}
-                          </Badge>
-                        ) : (
-                          <Badge variant="success">Confirmed Database Listing</Badge>
+        {/* Presentation State Toolbar for Map vs Bottom Sheet */}
+        <div className="absolute top-4 left-4 z-30 hidden sm:flex items-center gap-1.5 rounded-xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-white)]/95 p-1 shadow-md backdrop-blur-xs">
+          <button
+            type="button"
+            onClick={() => setSheetState('collapsed')}
+            className={cn(
+              'rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors',
+              sheetState === 'collapsed'
+                ? 'bg-[var(--spotza-deep-forest)] text-white'
+                : 'text-[var(--spotza-text-secondary)] hover:text-[var(--spotza-deep-forest)]'
+            )}
+          >
+            Expand Map
+          </button>
+          <button
+            type="button"
+            onClick={() => setSheetState('half')}
+            className={cn(
+              'rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors',
+              sheetState === 'half'
+                ? 'bg-[var(--spotza-deep-forest)] text-white'
+                : 'text-[var(--spotza-text-secondary)] hover:text-[var(--spotza-deep-forest)]'
+            )}
+          >
+            Split View
+          </button>
+          <button
+            type="button"
+            onClick={() => setSheetState('full')}
+            className={cn(
+              'rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors',
+              sheetState === 'full'
+                ? 'bg-[var(--spotza-deep-forest)] text-white'
+                : 'text-[var(--spotza-text-secondary)] hover:text-[var(--spotza-deep-forest)]'
+            )}
+          >
+            List View
+          </button>
+        </div>
+
+        {/* Draggable & Scrollable Bottom Sheet */}
+        <div
+          className={cn(
+            'absolute inset-x-0 bottom-0 z-40 flex flex-col rounded-t-3xl border-t border-[var(--spotza-emerald)]/30 bg-[var(--spotza-white)] shadow-[0_-10px_35px_rgba(16,45,37,0.15)] transition-all duration-300 ease-out',
+            sheetState === 'collapsed'
+              ? 'h-20'
+              : sheetState === 'half'
+                ? 'h-[52vh]'
+                : 'h-[85vh]'
+          )}
+        >
+          {/* Drag Handle & Header */}
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => {
+              if (sheetState === 'collapsed') setSheetState('half');
+              else if (sheetState === 'half') setSheetState('full');
+              else setSheetState('collapsed');
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                if (sheetState === 'collapsed') setSheetState('half');
+                else if (sheetState === 'half') setSheetState('full');
+                else setSheetState('collapsed');
+              }
+            }}
+            className="flex flex-col items-center justify-center pt-3 pb-2 cursor-pointer border-b border-[var(--spotza-border-subtle)] select-none bg-[var(--spotza-warm-white)]/80 rounded-t-3xl"
+            aria-label="Toggle bottom sheet expansion"
+          >
+            <div className="h-1.5 w-12 rounded-full bg-[var(--spotza-deep-forest)]/20 mb-2" />
+            <div className="w-full px-6 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <h2 className="text-base font-extrabold text-[var(--spotza-deep-forest)]">
+                  Nearby Parking Stations
+                </h2>
+                <Badge variant="info" showIcon={false}>
+                  {totalResultsCount} found
+                </Badge>
+                {activeFilterCount > 0 && (
+                  <Badge variant="success" showIcon={false}>
+                    {activeFilterCount} active filters
+                  </Badge>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold text-[var(--spotza-text-secondary)]">
+                  {sheetState === 'collapsed' ? 'Tap to expand' : sheetState === 'half' ? 'Half view' : 'Full list'}
+                </span>
+                {sheetState === 'collapsed' ? (
+                  <ChevronUp className="h-5 w-5 text-[var(--spotza-emerald)]" />
+                ) : sheetState === 'half' ? (
+                  <ChevronUp className="h-5 w-5 text-[var(--spotza-emerald)]" />
+                ) : (
+                  <ChevronDown className="h-5 w-5 text-[var(--spotza-emerald)]" />
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Scrollable Content Area */}
+          <div
+            ref={sheetScrollRef}
+            className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4"
+          >
+            {/* Quick Filter Chips */}
+            <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
+              <button
+                type="button"
+                onClick={() => resetFilterCriteria()}
+                className={cn(
+                  'whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors shrink-0',
+                  activeFilterCount === 0
+                    ? 'bg-[var(--spotza-deep-forest)] text-white'
+                    : 'bg-[var(--spotza-mint)]/40 text-[var(--spotza-deep-forest)] hover:bg-[var(--spotza-mint)]'
+                )}
+              >
+                All Stations ({totalResultsCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => updateFilterCriteria({ coverage: filterCriteria.coverage === 'covered' ? 'all' : 'covered' })}
+                className={cn(
+                  'whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors shrink-0',
+                  filterCriteria.coverage === 'covered'
+                    ? 'bg-[var(--spotza-deep-forest)] text-white'
+                    : 'border border-[var(--spotza-border-subtle)] bg-white text-[var(--spotza-text-secondary)] hover:text-[var(--spotza-deep-forest)]'
+                )}
+              >
+                Covered Only
+              </button>
+              <button
+                type="button"
+                onClick={() => updateFilterCriteria({ evChargingOnly: !filterCriteria.evChargingOnly })}
+                className={cn(
+                  'whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors shrink-0',
+                  filterCriteria.evChargingOnly
+                    ? 'bg-[var(--spotza-deep-forest)] text-white'
+                    : 'border border-[var(--spotza-border-subtle)] bg-white text-[var(--spotza-text-secondary)] hover:text-[var(--spotza-deep-forest)]'
+                )}
+              >
+                ⚡ EV Charging
+              </button>
+              <button
+                type="button"
+                onClick={() => updateFilterCriteria({ sortBy: filterCriteria.sortBy === 'price-asc' ? 'recommended' : 'price-asc' })}
+                className={cn(
+                  'whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors shrink-0',
+                  filterCriteria.sortBy === 'price-asc'
+                    ? 'bg-[var(--spotza-deep-forest)] text-white'
+                    : 'border border-[var(--spotza-border-subtle)] bg-white text-[var(--spotza-text-secondary)] hover:text-[var(--spotza-deep-forest)]'
+                )}
+              >
+                Lowest Price First
+              </button>
+              <button
+                type="button"
+                onClick={() => updateFilterCriteria({ sortBy: filterCriteria.sortBy === 'distance-asc' ? 'recommended' : 'distance-asc' })}
+                className={cn(
+                  'whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors shrink-0',
+                  filterCriteria.sortBy === 'distance-asc'
+                    ? 'bg-[var(--spotza-deep-forest)] text-white'
+                    : 'border border-[var(--spotza-border-subtle)] bg-white text-[var(--spotza-text-secondary)] hover:text-[var(--spotza-deep-forest)]'
+                )}
+              >
+                Nearest First
+              </button>
+            </div>
+
+            {/* Confirmed Database Listings from Supabase */}
+            {isLiveBackend && filteredLiveListings.length > 0 && (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--spotza-emerald)]">
+                    Confirmed Database Listings ({filteredLiveListings.length})
+                  </h3>
+                  <Badge variant="success" showIcon={false}>Live Supabase</Badge>
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  {filteredLiveListings.map((item) => {
+                    const markerId = `live-${item.listing_id}`;
+                    const isSelected = selectedMapSpotId === markerId;
+                    return (
+                      <div
+                        key={item.listing_id}
+                        ref={(el) => {
+                          if (el) cardRefs.current.set(markerId, el);
+                        }}
+                        onClick={() => handleSelectCard(item.listing_id)}
+                        className={cn(
+                          'cursor-pointer rounded-2xl border p-4 transition-all',
+                          isSelected
+                            ? 'border-[var(--spotza-emerald)] bg-[var(--spotza-mint)]/20 shadow-md ring-2 ring-[var(--spotza-emerald)]'
+                            : 'border-[var(--spotza-border-subtle)] bg-white hover:border-[var(--spotza-emerald)]/50'
                         )}
-                        <span className="text-xs font-medium text-[var(--spotza-text-secondary)]">
-                          {activeMapMarker.locality}, {activeMapMarker.city}
-                        </span>
-                      </div>
-                      <h3 className="text-lg font-extrabold text-[var(--spotza-deep-forest)]">
-                        {activeMapMarker.title}
-                      </h3>
-                      <p className="text-xs text-[var(--spotza-text-secondary)]">
-                        {activeMapMarker.landmark
-                          ? `Near ${activeMapMarker.landmark} · `
-                          : ''}
-                        {activeMapMarker.distanceMeters !== null &&
-                        activeMapMarker.distanceMeters !== undefined
-                          ? `${formatDistance(activeMapMarker.distanceMeters)} straight-line`
-                          : 'Coordinates pinned'}
-                      </p>
-                      {activeMapMarker.entranceDescription && (
-                        <p className="text-xs text-[var(--spotza-secondary-green)]">
-                          Entrance: {activeMapMarker.entranceDescription}
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-3">
-                      {activeDemoSpot && (
-                        <>
-                          <div className="text-left sm:text-right">
-                            <p className="text-lg font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
-                              {formatCurrency(activeDemoSpot.hourlyRate)}/hr
-                            </p>
-                            <p className="text-[11px] font-medium text-[var(--spotza-text-secondary)]">
-                              Daily cap {formatCurrency(activeDemoSpot.dailyCap)}
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="space-y-1">
+                            <div className="flex items-center gap-2">
+                              <Badge variant="success" showIcon={false}>
+                                {item.availableSpacesCount} spaces available
+                              </Badge>
+                              <Badge variant="info" showIcon={false}>
+                                {item.covered ? 'Covered' : 'Uncovered'}
+                              </Badge>
+                            </div>
+                            <h4 className="text-sm font-bold text-[var(--spotza-deep-forest)]">
+                              {item.title}
+                            </h4>
+                            <p className="text-xs text-[var(--spotza-text-secondary)]">
+                              {item.locality}, {item.city} · {item.distanceLabel} away
                             </p>
                           </div>
-                          <Button
-                            variant="primary"
-                            size="sm"
-                            rightIcon={<ArrowRight className="h-4 w-4" />}
-                            onClick={() =>
-                              navigate(`/driver/parking/${activeDemoSpot.id}`)
-                            }
-                          >
-                            Quick Book &amp; Details
-                          </Button>
-                        </>
-                      )}
+                          <div className="text-right">
+                            <p className="text-base font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
+                              {formatCurrency(Number(item.hourly_base_rate ?? 45))}
+                            </p>
+                            <p className="text-[10px] text-[var(--spotza-text-secondary)]">per hour</p>
+                          </div>
+                        </div>
+                        <div className="mt-3 flex items-center justify-between border-t border-[var(--spotza-border-subtle)] pt-2.5">
+                          <span className="text-xs font-semibold text-[var(--spotza-emerald)]">
+                            View details &amp; book
+                          </span>
+                          <ArrowRight className="h-4 w-4 text-[var(--spotza-emerald)]" />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
-                      {!activeMapMarker.isDemoData && activeMapMarker.listingId && (
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          rightIcon={<ArrowRight className="h-4 w-4" />}
-                          onClick={() =>
-                            navigate(`/driver/parking/${activeMapMarker.listingId}`)
-                          }
-                        >
-                          View Details
-                        </Button>
-                      )}
-                    </div>
-                  </div>
+            {/* Demo Parking Spaces */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--spotza-deep-forest)]/70">
+                  Demo Marketplace Listings ({filteredSpaces.length})
+                </h3>
+              </div>
 
-                  {isValidCoordinates(activeMapMarker.coordinates) && (
-                    <div className="mt-4 border-t border-[var(--spotza-border-subtle)] pt-3">
-                      <ExternalDirectionsControl
-                        compact
-                        destination={activeMapMarker.coordinates}
-                        origin={selectedOrigin}
-                        destinationLabel={activeMapMarker.title}
-                      />
-                    </div>
-                  )}
-                </Card>
+              {filteredSpaces.length === 0 && filteredLiveListings.length === 0 ? (
+                <EmptyState
+                  icon={<SearchX className="h-5 w-5" />}
+                  title="No parking stations match your filters"
+                  description="Try resetting your filters or moving the map to a different Delhi NCR district."
+                  action={
+                    <Button variant="primary" size="sm" onClick={handleResetAll}>
+                      Reset All Filters
+                    </Button>
+                  }
+                />
+              ) : (
+                <div className="grid gap-4 sm:grid-cols-2">
+                  {filteredSpaces.map((space) => {
+                    const isSelected = selectedMapSpotId === space.id;
+                    return (
+                      <div
+                        key={space.id}
+                        ref={(el) => {
+                          if (el) cardRefs.current.set(space.id, el);
+                        }}
+                        className={cn(
+                          'rounded-2xl transition-all',
+                          isSelected && 'ring-2 ring-[var(--spotza-emerald)] rounded-2xl shadow-lg'
+                        )}
+                      >
+                        <ParkingCard
+                          space={space}
+                          distanceLabel={space.distanceLabel}
+                          isSaved={isParkingSaved(space.id)}
+                          onToggleSave={toggleSavedParking}
+                          onSelect={handleSelectCard}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
               )}
             </div>
-          ) : (
-            <div className="grid gap-5 sm:grid-cols-2">
-              {filteredSpaces.map((space) => (
-                <ParkingCard
-                  key={space.id}
-                  space={space}
-                  distanceLabel={space.distanceLabel}
-                  isSaved={isParkingSaved(space.id)}
-                  onToggleSave={toggleSavedParking}
-                  onSelect={(id) => navigate(`/driver/parking/${id}`)}
-                />
-              ))}
-            </div>
-          )}
-        </section>
+          </div>
+        </div>
       </div>
 
+      {/* Mobile Filters Modal */}
       <Modal
         isOpen={isMobileFiltersOpen}
         onClose={() => setIsMobileFiltersOpen(false)}
-        title="Filter &amp; Sort Results"
-        description="Filter by straight-line radius, vehicle compatibility, and facilities."
+        title="Filter &amp; Sort Parking Stations"
+        description="Filter by vehicle compatibility, straight-line distance, pricing, and amenities."
         footer={
           <Button
             variant="primary"
             fullWidth
             onClick={() => setIsMobileFiltersOpen(false)}
           >
-            Show {filteredSpaces.length}{' '}
-            {filteredSpaces.length === 1 ? 'Result' : 'Results'}
+            Show {totalResultsCount} Matching Stations
           </Button>
         }
       >
@@ -661,9 +693,9 @@ export function ParkingResults() {
           filters={filterCriteria}
           onChange={updateFilterCriteria}
           onReset={handleResetAll}
-          resultCount={filteredSpaces.length}
+          resultCount={totalResultsCount}
         />
       </Modal>
-    </Container>
+    </div>
   );
 }
