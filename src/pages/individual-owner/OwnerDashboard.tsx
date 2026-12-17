@@ -55,22 +55,51 @@ interface OwnerListingWithCoordinates extends OwnerParkingListing {
   locationConfirmed?: boolean;
 }
 
-export function OwnerDashboard() {
+export interface OwnerDashboardProps {
+  initialTab?: OwnerDashboardTab;
+  openAddModalOnMount?: boolean;
+}
+
+export function OwnerDashboard({
+  initialTab: propInitialTab,
+  openAddModalOnMount = false,
+}: OwnerDashboardProps = {}) {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { account, authUser, isLiveBackend, customerProfile, ownerProfile } =
     useAuth();
 
-  const initialTab = searchParams.get('tab');
-  const [activeTab, setActiveTab] = useState<OwnerDashboardTab>(
-    initialTab === 'bookings' || initialTab === 'earnings'
-      ? initialTab
-      : 'listings'
-  );
+  const queryTab = searchParams.get('tab');
+  const resolvedInitialTab: OwnerDashboardTab =
+    propInitialTab ??
+    (queryTab === 'bookings' || queryTab === 'earnings' ? queryTab : 'listings');
+
+  const [activeTab, setActiveTab] =
+    useState<OwnerDashboardTab>(resolvedInitialTab);
   const [isRoleModalOpen, setIsRoleModalOpen] = useState(false);
-  const [isAddSpaceModalOpen, setIsAddSpaceModalOpen] = useState(false);
+  const [isAddSpaceModalOpen, setIsAddSpaceModalOpen] = useState(
+    openAddModalOnMount
+  );
   const [editingProperty, setEditingProperty] =
     useState<ParkingPropertyRow | null>(null);
+
+  useEffect(() => {
+    if (propInitialTab) {
+      setActiveTab(propInitialTab);
+    } else if (
+      queryTab === 'listings' ||
+      queryTab === 'bookings' ||
+      queryTab === 'earnings'
+    ) {
+      setActiveTab(queryTab);
+    }
+  }, [propInitialTab, queryTab]);
+
+  useEffect(() => {
+    if (openAddModalOnMount) {
+      setIsAddSpaceModalOpen(true);
+    }
+  }, [openAddModalOnMount]);
   const [editingDemoId, setEditingDemoId] = useState<string | null>(null);
 
   const [liveProperties, setLiveProperties] = useState<

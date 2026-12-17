@@ -1,161 +1,56 @@
 import { useState } from 'react';
-import { ArrowLeftRight, Bell, Home, User, Wallet } from 'lucide-react';
-import { Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/src/app/AuthContext';
+import { useRole } from '@/src/app/RoleContext';
 import { RoleActivationGate } from '@/src/app/RoleActivationGate';
 import { RoleSwitcherModal } from '@/src/app/RoleSwitcherModal';
-import {
-  Avatar,
-  Badge,
-  Button,
-  Container,
-  IconButton,
-  Logo,
-} from '@/src/components';
-import { NOTIFICATION_ROUTES, OWNER_ROUTES } from '@/src/constants/routes';
-import { cn } from '@/src/utils/cn';
-
-const OWNER_NAV_ITEMS = [
-  { label: 'Dashboard', path: OWNER_ROUTES.DASHBOARD, icon: Home },
-  { label: 'Earnings', path: OWNER_ROUTES.EARNINGS, icon: Wallet },
-  { label: 'Profile', path: OWNER_ROUTES.PROFILE, icon: User },
-] as const;
+import { DashboardSidebarShell } from '@/src/components';
+import { OWNER_NAV_ITEMS } from '@/src/constants/navigation';
+import { AUTH_ROUTES, OWNER_ROUTES } from '@/src/constants/routes';
 
 export function OwnerLayout() {
   const navigate = useNavigate();
-  const { pathname } = useLocation();
-  const { customerProfile } = useAuth();
+  const { authUser, customerProfile, signOut } = useAuth();
+  const { resetRoleSessionForFreshLaunch } = useRole();
   const [isRoleModalOpen, setIsRoleModalOpen] = useState(false);
 
+  const handleSignOut = async () => {
+    resetRoleSessionForFreshLaunch();
+    await signOut();
+    navigate(AUTH_ROUTES.SIGN_IN);
+  };
+
   return (
-    <div className="min-h-screen bg-[var(--spotza-warm-white)] text-[var(--spotza-text-primary)]">
-      <header className="sticky top-0 z-30 border-b border-[var(--spotza-border-subtle)] bg-[var(--spotza-white)]/95 backdrop-blur-md">
-        <Container
-          maxWidth="xl"
-          className="flex h-14 items-center justify-between gap-3 md:h-16"
-        >
-          <div className="flex min-w-0 items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => navigate(OWNER_ROUTES.DASHBOARD)}
-              className="inline-flex items-center rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--spotza-emerald)]"
-              aria-label="SPOTZA Individual Owner Dashboard"
-            >
-              <Logo size="sm" />
-            </button>
-            <Badge variant="info" showIcon={false} className="hidden sm:inline-flex">
-              Individual Owner
-            </Badge>
-          </div>
-
-          <nav aria-label="Owner navigation" className="hidden md:flex items-center gap-6">
-            {OWNER_NAV_ITEMS.map((item) => {
-              const active = pathname === item.path;
-              return (
-                <button
-                  key={item.path}
-                  type="button"
-                  onClick={() => navigate(item.path)}
-                  aria-current={active ? 'page' : undefined}
-                  className={cn(
-                    'relative py-2 text-sm font-semibold transition-colors rounded-md px-1',
-                    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--spotza-emerald)]',
-                    active
-                      ? 'text-[var(--spotza-deep-forest)]'
-                      : 'text-[var(--spotza-text-secondary)] hover:text-[var(--spotza-deep-forest)]'
-                  )}
-                >
-                  {item.label}
-                  {active && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute right-1 bottom-0 left-1 h-0.5 rounded-full bg-[var(--spotza-emerald)]"
-                    />
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            <IconButton
-              ariaLabel="Notifications Inbox"
-              variant="ghost"
-              size="sm"
-              icon={<Bell className="h-4 w-4 text-[var(--spotza-deep-forest)]" />}
-              onClick={() => navigate(NOTIFICATION_ROUTES.INBOX)}
-            />
-            <Button
-              variant="outline"
-              size="sm"
-              leftIcon={
-                <ArrowLeftRight className="h-3.5 w-3.5 text-[var(--spotza-emerald)]" />
-              }
-              onClick={() => setIsRoleModalOpen(true)}
-            >
-              <span className="hidden min-[400px]:inline">Switch Role</span>
-              <span className="min-[400px]:hidden">Role</span>
-            </Button>
-            <button
-              type="button"
-              onClick={() => navigate(OWNER_ROUTES.PROFILE)}
-              aria-label="Open Owner Profile"
-              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--spotza-emerald)]"
-            >
-              <Avatar name={customerProfile?.fullName ?? 'Owner'} size="sm" />
-            </button>
-          </div>
-        </Container>
-      </header>
-
-      <main className="pb-24 md:pb-12">
+    <>
+      <DashboardSidebarShell
+        workspaceTitle="Owner Workspace"
+        roleLabel="Individual Owner"
+        navItems={OWNER_NAV_ITEMS}
+        mobileQuickNavIds={[
+          'owner-overview',
+          'owner-facilities',
+          'owner-bookings',
+          'owner-earnings',
+        ]}
+        homePath={OWNER_ROUTES.DASHBOARD}
+        profilePath={OWNER_ROUTES.PROFILE}
+        userDisplayName={customerProfile?.fullName ?? 'Individual Owner'}
+        userEmail={authUser?.email ?? undefined}
+        onOpenRoleSwitcher={() => setIsRoleModalOpen(true)}
+        onSignOut={handleSignOut}
+      >
         <RoleActivationGate
           requiredRole="individual-owner"
           roleTitle="Individual Owner"
         >
           <Outlet />
         </RoleActivationGate>
-      </main>
-
-      <nav
-        aria-label="Owner mobile navigation"
-        className="fixed right-0 bottom-0 left-0 z-40 border-t border-[var(--spotza-border-subtle)] bg-[var(--spotza-white)]/95 backdrop-blur-md md:hidden"
-      >
-        <div className="mx-auto grid h-16 max-w-md grid-cols-3 items-center px-4">
-          {OWNER_NAV_ITEMS.map((item) => {
-            const active = pathname === item.path;
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.path}
-                type="button"
-                onClick={() => navigate(item.path)}
-                aria-current={active ? 'page' : undefined}
-                className={cn(
-                  'flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl px-2 py-1.5 text-[11px] font-semibold',
-                  active
-                    ? 'text-[var(--spotza-deep-forest)]'
-                    : 'text-[var(--spotza-text-secondary)]'
-                )}
-              >
-                <Icon
-                  className={cn(
-                    'h-5 w-5',
-                    active && 'text-[var(--spotza-emerald)]'
-                  )}
-                  aria-hidden="true"
-                />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
+      </DashboardSidebarShell>
 
       <RoleSwitcherModal
         isOpen={isRoleModalOpen}
         onClose={() => setIsRoleModalOpen(false)}
       />
-    </div>
+    </>
   );
 }

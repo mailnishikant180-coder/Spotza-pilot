@@ -112,11 +112,22 @@ const SAMPLE_TRANSACTIONS = [
   },
 ] as const;
 
-export function AdminDashboard() {
+export interface AdminDashboardProps {
+  initialModule?: AdminModuleId;
+}
+
+export function AdminDashboard({
+  initialModule = 'overview',
+}: AdminDashboardProps = {}) {
   const navigate = useNavigate();
   const { authUser, isLiveBackend } = useAuth();
-  const [activeModule, setActiveModule] = useState<AdminModuleId>('overview');
+  const [activeModule, setActiveModule] =
+    useState<AdminModuleId>(initialModule);
   const [isRefreshing, setIsRefreshing] = useState(false);
+
+  useEffect(() => {
+    setActiveModule(initialModule);
+  }, [initialModule]);
 
   // Provisional Commission Configuration Preview (local UI state only)
   const [ownerCommissionPct, setOwnerCommissionPct] = useState('8');

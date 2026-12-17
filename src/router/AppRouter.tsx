@@ -1,11 +1,14 @@
 import { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { useAuth } from '@/src/app/AuthContext';
-import { LoadingState } from '@/src/components';
+import { LoadingState, WorkspaceSectionShell } from '@/src/components';
 import {
+  ADMIN_ROUTES,
   AUTH_ROUTES,
+  BUSINESS_ROUTES,
   DEV_ROUTES,
   NOTIFICATION_ROUTES,
+  OWNER_ROUTES,
   PUBLIC_ROUTES,
   ROUTE_NAMESPACES,
 } from '@/src/constants/routes';
@@ -49,6 +52,11 @@ const BookingPreview = lazy(() =>
 const PaymentSelectionPage = lazy(() =>
   import('@/src/pages/driver/pages/PaymentSelectionPage').then((m) => ({
     default: m.PaymentSelectionPage,
+  }))
+);
+const DriverHelpPage = lazy(() =>
+  import('@/src/pages/driver/pages/DriverHelpPage').then((m) => ({
+    default: m.DriverHelpPage,
   }))
 );
 const DriverHome = lazy(() =>
@@ -218,9 +226,107 @@ function AuthenticatedRoleSelectionRoute() {
 }
 
 /**
+ * Shared Operator / Business Partner routes rendered under `/partner` or `/business` alias.
+ */
+function renderOperatorRoutes(isBusinessAlias: boolean) {
+  const overviewPath = isBusinessAlias
+    ? BUSINESS_ROUTES.ALIAS_DASHBOARD
+    : BUSINESS_ROUTES.DASHBOARD;
+  const facilitiesPath = isBusinessAlias
+    ? BUSINESS_ROUTES.ALIAS_FACILITIES
+    : BUSINESS_ROUTES.FACILITIES;
+
+  return (
+    <>
+      <Route index element={<BusinessDashboard initialTab="properties" />} />
+      <Route
+        path="facilities"
+        element={<BusinessDashboard initialTab="properties" />}
+      />
+      <Route
+        path="facilities/new"
+        element={
+          <BusinessDashboard initialTab="properties" openAddModalOnMount />
+        }
+      />
+      <Route
+        path="multi-facility"
+        element={
+          <WorkspaceSectionShell
+            title="Multiple Facility Management"
+            roleLabel="Operator / Business Partner"
+            description="Unified multi-site facility grouping, cluster controls, and bulk capacity oversight."
+            overviewPath={overviewPath}
+            secondaryAction={{
+              label: 'View Facilities',
+              path: facilitiesPath,
+            }}
+          />
+        }
+      />
+      <Route
+        path="staff"
+        element={
+          <WorkspaceSectionShell
+            title="Staff Management"
+            roleLabel="Operator / Business Partner"
+            description="Gatekeeper assignments, shift rosters, and terminal access governance."
+            overviewPath={overviewPath}
+          />
+        }
+      />
+      <Route
+        path="bookings"
+        element={<BusinessDashboard initialTab="bookings" />}
+      />
+      <Route
+        path="pricing"
+        element={
+          <WorkspaceSectionShell
+            title="Pricing & Availability"
+            roleLabel="Operator / Business Partner"
+            description="Dynamic rate cards, bay slot schedules, and peak-hour capacity controls."
+            overviewPath={overviewPath}
+            secondaryAction={{
+              label: 'View Facilities',
+              path: facilitiesPath,
+            }}
+          />
+        }
+      />
+      <Route path="earnings" element={<BusinessEarningsPage />} />
+      <Route
+        path="complaints"
+        element={
+          <WorkspaceSectionShell
+            title="Complaints & Disputes"
+            roleLabel="Operator / Business Partner"
+            description="Driver disputes, gate verification exceptions, and settlement escalations."
+            overviewPath={overviewPath}
+          />
+        }
+      />
+      <Route
+        path="integrations"
+        element={
+          <WorkspaceSectionShell
+            title="Integrations"
+            roleLabel="Operator / Business Partner"
+            description="SPOTZA Connect webhooks, ANPR gate hardware bridges, and POS sync endpoints."
+            overviewPath={overviewPath}
+          />
+        }
+      />
+      <Route path="profile" element={<BusinessProfile />} />
+      <Route path="*" element={<NotFoundPage />} />
+    </>
+  );
+}
+
+/**
  * Modular application router with route-level code splitting.
- * Coexists public marketing pages (Structure 05) with Driver, Individual Owner,
- * Business Partner, Admin, Notifications, and Supabase Auth-backed account flows.
+ * Preserves all existing routes while establishing Chunk 1 role-based
+ * navigation foundations and permission-gated Admin routes.
  */
 export function AppRouter() {
   return (
@@ -284,7 +390,7 @@ export function AppRouter() {
             />
           </Route>
 
-          {/* Driver Interface Namespace (Structure 03) */}
+          {/* 1. Driver Interface Namespace (Structure 03) */}
           <Route element={<RouteGuard accessLevel="public" namespace="driver" />}>
             <Route path={ROUTE_NAMESPACES.DRIVER} element={<DriverLayout />}>
               <Route index element={<DriverHome />} />
@@ -299,11 +405,16 @@ export function AppRouter() {
               <Route path="saved" element={<SavedParking />} />
               <Route path="vehicles" element={<VehicleManagement />} />
               <Route path="profile" element={<DriverProfile />} />
+              <Route
+                path="notifications"
+                element={<NotificationsCenterPage />}
+              />
+              <Route path="help" element={<DriverHelpPage />} />
               <Route path="*" element={<NotFoundPage />} />
             </Route>
           </Route>
 
-          {/* Individual Owner Namespace (Structure 04) */}
+          {/* 2. Individual Owner Namespace (Structure 04) */}
           <Route
             element={
               <RouteGuard accessLevel="protected" namespace="individual-owner" />
@@ -313,14 +424,54 @@ export function AppRouter() {
               path={ROUTE_NAMESPACES.INDIVIDUAL_OWNER}
               element={<OwnerLayout />}
             >
-              <Route index element={<OwnerDashboard />} />
-              <Route path="profile" element={<OwnerProfile />} />
+              <Route index element={<OwnerDashboard initialTab="listings" />} />
+              <Route
+                path="facilities"
+                element={<OwnerDashboard initialTab="listings" />}
+              />
+              <Route
+                path="facilities/new"
+                element={
+                  <OwnerDashboard initialTab="listings" openAddModalOnMount />
+                }
+              />
+              <Route
+                path="bookings"
+                element={<OwnerDashboard initialTab="bookings" />}
+              />
+              <Route
+                path="pricing"
+                element={
+                  <WorkspaceSectionShell
+                    title="Pricing & Availability"
+                    roleLabel="Individual Owner"
+                    description="Hourly rates, weekend windows, and open slot availability for your listed spaces."
+                    overviewPath={OWNER_ROUTES.DASHBOARD}
+                    secondaryAction={{
+                      label: 'Manage My Facilities',
+                      path: OWNER_ROUTES.FACILITIES,
+                    }}
+                  />
+                }
+              />
               <Route path="earnings" element={<OwnerEarningsPage />} />
+              <Route
+                path="complaints"
+                element={
+                  <WorkspaceSectionShell
+                    title="Complaints"
+                    roleLabel="Individual Owner"
+                    description="Driver feedback, parking access issues, and resolution tracking."
+                    overviewPath={OWNER_ROUTES.DASHBOARD}
+                  />
+                }
+              />
+              <Route path="profile" element={<OwnerProfile />} />
               <Route path="*" element={<NotFoundPage />} />
             </Route>
           </Route>
 
-          {/* Business Partner Namespace (/partner and /business alias, Structure 04) */}
+          {/* 3. Business Partner / Operator Namespace (/partner and /business alias) */}
           <Route
             element={
               <RouteGuard accessLevel="protected" namespace="business-partner" />
@@ -330,23 +481,17 @@ export function AppRouter() {
               path={ROUTE_NAMESPACES.BUSINESS_PARTNER}
               element={<BusinessLayout />}
             >
-              <Route index element={<BusinessDashboard />} />
-              <Route path="profile" element={<BusinessProfile />} />
-              <Route path="earnings" element={<BusinessEarningsPage />} />
-              <Route path="*" element={<NotFoundPage />} />
+              {renderOperatorRoutes(false)}
             </Route>
             <Route
               path={ROUTE_NAMESPACES.BUSINESS_ALIAS}
               element={<BusinessLayout />}
             >
-              <Route index element={<BusinessDashboard />} />
-              <Route path="profile" element={<BusinessProfile />} />
-              <Route path="earnings" element={<BusinessEarningsPage />} />
-              <Route path="*" element={<NotFoundPage />} />
+              {renderOperatorRoutes(true)}
             </Route>
           </Route>
 
-          {/* Admin Namespace (Structure 07/11 — Admin Control Centre & Feature Availability) */}
+          {/* 4. Admin Command Centre Namespace (Web-only, Hierarchy Permission Guarded) */}
           <Route
             element={
               <RouteGuard
@@ -357,8 +502,264 @@ export function AppRouter() {
             }
           >
             <Route path={ROUTE_NAMESPACES.ADMIN} element={<AdminLayout />}>
-              <Route index element={<AdminDashboard />} />
-              <Route path="features" element={<AdminFeatureSettingsPage />} />
+              <Route
+                element={
+                  <RouteGuard
+                    accessLevel="protected"
+                    namespace="admin"
+                    requiredRole="admin"
+                    requiredAdminPermission="admin.overview.view"
+                  />
+                }
+              >
+                <Route
+                  index
+                  element={<AdminDashboard initialModule="overview" />}
+                />
+              </Route>
+              <Route
+                element={
+                  <RouteGuard
+                    accessLevel="protected"
+                    namespace="admin"
+                    requiredRole="admin"
+                    requiredAdminPermission="admin.users.manage"
+                  />
+                }
+              >
+                <Route
+                  path="users"
+                  element={<AdminDashboard initialModule="users" />}
+                />
+              </Route>
+              <Route
+                element={
+                  <RouteGuard
+                    accessLevel="protected"
+                    namespace="admin"
+                    requiredRole="admin"
+                    requiredAdminPermission="admin.facilities.manage"
+                  />
+                }
+              >
+                <Route
+                  path="facilities"
+                  element={<AdminDashboard initialModule="listings" />}
+                />
+              </Route>
+              <Route
+                element={
+                  <RouteGuard
+                    accessLevel="protected"
+                    namespace="admin"
+                    requiredRole="admin"
+                    requiredAdminPermission="admin.bookings.manage"
+                  />
+                }
+              >
+                <Route
+                  path="bookings"
+                  element={<AdminDashboard initialModule="bookings" />}
+                />
+              </Route>
+              <Route
+                element={
+                  <RouteGuard
+                    accessLevel="protected"
+                    namespace="admin"
+                    requiredRole="admin"
+                    requiredAdminPermission="admin.business_models.manage"
+                  />
+                }
+              >
+                <Route
+                  path="business-models"
+                  element={
+                    <WorkspaceSectionShell
+                      title="Business Models"
+                      roleLabel="Admin Command Centre"
+                      description="Governance boundary for SPOTZA revenue, operator partnership, and B2B parking commercial models."
+                      overviewPath={ADMIN_ROUTES.DASHBOARD}
+                      permissionNote="Requires C-suite Master Admin or Principal Admin permission (admin.business_models.manage)."
+                    />
+                  }
+                />
+              </Route>
+              <Route
+                element={
+                  <RouteGuard
+                    accessLevel="protected"
+                    namespace="admin"
+                    requiredRole="admin"
+                    requiredAdminPermission="admin.earnings.manage"
+                  />
+                }
+              >
+                <Route
+                  path="earnings"
+                  element={<AdminDashboard initialModule="commission" />}
+                />
+              </Route>
+              <Route
+                element={
+                  <RouteGuard
+                    accessLevel="protected"
+                    namespace="admin"
+                    requiredRole="admin"
+                    requiredAdminPermission="admin.claims.manage"
+                  />
+                }
+              >
+                <Route
+                  path="claims"
+                  element={
+                    <WorkspaceSectionShell
+                      title="Vehicle Protection & Claims"
+                      roleLabel="Admin Command Centre"
+                      description="Incident review, protection coverage verification, and claim resolution workflows."
+                      overviewPath={ADMIN_ROUTES.DASHBOARD}
+                      permissionNote="Requires admin.claims.manage permission."
+                    />
+                  }
+                />
+              </Route>
+              <Route
+                element={
+                  <RouteGuard
+                    accessLevel="protected"
+                    namespace="admin"
+                    requiredRole="admin"
+                    requiredAdminPermission="admin.features.manage"
+                  />
+                }
+              >
+                <Route
+                  path="features"
+                  element={<AdminFeatureSettingsPage />}
+                />
+              </Route>
+              <Route
+                element={
+                  <RouteGuard
+                    accessLevel="protected"
+                    namespace="admin"
+                    requiredRole="admin"
+                    requiredAdminPermission="admin.connect.manage"
+                  />
+                }
+              >
+                <Route
+                  path="connect"
+                  element={
+                    <WorkspaceSectionShell
+                      title="SPOTZA Connect"
+                      roleLabel="Admin Command Centre"
+                      description="Partner API keys, hardware telemetry bridges, and external operator integrations."
+                      overviewPath={ADMIN_ROUTES.DASHBOARD}
+                      permissionNote="Requires Head Admin or higher permission (admin.connect.manage)."
+                    />
+                  }
+                />
+              </Route>
+              <Route
+                element={
+                  <RouteGuard
+                    accessLevel="protected"
+                    namespace="admin"
+                    requiredRole="admin"
+                    requiredAdminPermission="admin.analytics.view"
+                  />
+                }
+              >
+                <Route
+                  path="analytics"
+                  element={<AdminDashboard initialModule="analytics" />}
+                />
+              </Route>
+              <Route
+                element={
+                  <RouteGuard
+                    accessLevel="protected"
+                    namespace="admin"
+                    requiredRole="admin"
+                    requiredAdminPermission="admin.complaints.manage"
+                  />
+                }
+              >
+                <Route
+                  path="complaints"
+                  element={<AdminDashboard initialModule="disputes" />}
+                />
+              </Route>
+              <Route
+                element={
+                  <RouteGuard
+                    accessLevel="protected"
+                    namespace="admin"
+                    requiredRole="admin"
+                    requiredAdminPermission="admin.iam.manage"
+                  />
+                }
+              >
+                <Route
+                  path="iam"
+                  element={
+                    <WorkspaceSectionShell
+                      title="Admin Identity & Access Management"
+                      roleLabel="Admin Command Centre"
+                      description="Role tier assignments across Principal Admin, C-suite Master Admin, Head Admin, Admin, and Operational Staff."
+                      overviewPath={ADMIN_ROUTES.DASHBOARD}
+                      permissionNote="Restricted strictly to Principal Admin (admin.iam.manage)."
+                    />
+                  }
+                />
+              </Route>
+              <Route
+                element={
+                  <RouteGuard
+                    accessLevel="protected"
+                    namespace="admin"
+                    requiredRole="admin"
+                    requiredAdminPermission="admin.monitoring.view"
+                  />
+                }
+              >
+                <Route
+                  path="monitoring"
+                  element={
+                    <WorkspaceSectionShell
+                      title="System Monitoring"
+                      roleLabel="Admin Command Centre"
+                      description="Platform runtime health, Supabase edge function latency, and webhook audit streams."
+                      overviewPath={ADMIN_ROUTES.DASHBOARD}
+                      permissionNote="Requires C-suite Master Admin or Principal Admin permission (admin.monitoring.view)."
+                    />
+                  }
+                />
+              </Route>
+              <Route
+                element={
+                  <RouteGuard
+                    accessLevel="protected"
+                    namespace="admin"
+                    requiredRole="admin"
+                    requiredAdminPermission="admin.storage.manage"
+                  />
+                }
+              >
+                <Route
+                  path="storage"
+                  element={
+                    <WorkspaceSectionShell
+                      title="Storage Management"
+                      roleLabel="Admin Command Centre"
+                      description="Facility photo buckets, KYC document retention, and media storage quotas."
+                      overviewPath={ADMIN_ROUTES.DASHBOARD}
+                      permissionNote="Requires C-suite Master Admin or Principal Admin permission (admin.storage.manage)."
+                    />
+                  }
+                />
+              </Route>
               <Route path="*" element={<NotFoundPage />} />
             </Route>
           </Route>

@@ -56,7 +56,15 @@ interface DemoBusinessPropertyWithCoords extends BusinessProperty {
   entranceDescription?: string;
 }
 
-export function BusinessDashboard() {
+export interface BusinessDashboardProps {
+  initialTab?: BusinessTab;
+  openAddModalOnMount?: boolean;
+}
+
+export function BusinessDashboard({
+  initialTab = 'properties',
+  openAddModalOnMount = false,
+}: BusinessDashboardProps = {}) {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const baseRoute = pathname.startsWith(BUSINESS_ROUTES.ALIAS_DASHBOARD)
@@ -64,11 +72,23 @@ export function BusinessDashboard() {
     : BUSINESS_ROUTES.DASHBOARD;
   const { account, authUser, isLiveBackend, businessProfile, customerProfile } =
     useAuth();
-  const [activeTab, setActiveTab] = useState<BusinessTab>('properties');
+  const [activeTab, setActiveTab] = useState<BusinessTab>(initialTab);
   const [isRoleModalOpen, setIsRoleModalOpen] = useState(false);
-  const [isAddPropertyModalOpen, setIsAddPropertyModalOpen] = useState(false);
+  const [isAddPropertyModalOpen, setIsAddPropertyModalOpen] = useState(
+    openAddModalOnMount
+  );
   const [editingProperty, setEditingProperty] =
     useState<ParkingPropertyRow | null>(null);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
+
+  useEffect(() => {
+    if (openAddModalOnMount) {
+      setIsAddPropertyModalOpen(true);
+    }
+  }, [openAddModalOnMount]);
   const [editingDemoId, setEditingDemoId] = useState<string | null>(null);
 
   const [liveProperties, setLiveProperties] = useState<
