@@ -379,4 +379,57 @@ export const bookingService = {
 
     return okResult(mapped);
   },
+
+  async fetchHostBookingsForListings(
+    listingIds: readonly string[]
+  ): Promise<ServiceResult<readonly BookingRecord[]>> {
+    if (listingIds.length === 0) {
+      return okResult([]);
+    }
+
+    const resolved = resolveConfiguredClient<readonly BookingRecord[]>();
+    if (!resolved.ready) {
+      return resolved.failure;
+    }
+
+    const { data, error } = await resolved.client
+      .from('bookings')
+      .select('*')
+      .in('listing_id', [...listingIds])
+      .order('start_datetime', { ascending: false });
+
+    if (error) {
+      return mapSupabaseError(error, 'Failed to load facility bookings.');
+    }
+
+    const mapped: BookingRecord[] = (data ?? []).map((b) => ({
+      id: b.id,
+      bookingReference: b.booking_reference,
+      driverUserId: b.driver_user_id,
+      listingId: b.listing_id,
+      parkingSpaceId: b.parking_space_id,
+      vehicleId: b.vehicle_id,
+      evChargerId: b.ev_charger_id ?? null,
+      requiresEvCharging: Boolean(b.requires_ev_charging),
+      startDatetime: b.start_datetime,
+      endDatetime: b.end_datetime,
+      vehicleCategory: b.vehicle_category,
+      bookingDurationMode: b.booking_duration_mode,
+      baseAmount: Number(b.base_amount),
+      evChargingAmount: Number(b.ev_charging_amount || 0),
+      serviceFeeAmount: Number(b.service_fee_amount || 0),
+      taxAmount: Number(b.tax_amount || 0),
+      totalAmount: Number(b.total_amount),
+      currency: b.currency || 'INR',
+      bookingStatus: b.booking_status,
+      paymentStatus: b.payment_status,
+      paymentSubStatus: b.payment_sub_status || 'pending',
+      paymentMethod: b.payment_method ?? undefined,
+      expiresAt: b.expires_at ?? null,
+      createdAt: b.created_at,
+    }));
+
+    return okResult(mapped);
+  },
 };
+

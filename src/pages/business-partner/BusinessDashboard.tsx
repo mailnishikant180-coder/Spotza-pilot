@@ -4,10 +4,16 @@ import {
   ArrowRight,
   Building2,
   CalendarCheck2,
+  Clock,
   DollarSign,
   Edit3,
   MapPin,
+  MessageSquare,
+  PauseCircle,
+  PlayCircle,
   Plus,
+  Send,
+  Users,
 } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/src/app/AuthContext';
@@ -19,10 +25,14 @@ import {
   Card,
   Container,
   EmptyState,
+  FacilityEditorModal,
+  FacilityStatusBadge,
   Input,
   Modal,
   OwnerLocationEditor,
+  Select,
   SpotzaMapViewport,
+  useOperatorFacilityContext,
   type ConfirmedOwnerLocationValue,
 } from '@/src/components';
 import { BUSINESS_ROUTES } from '@/src/constants/routes';
@@ -31,16 +41,23 @@ import {
   DEMO_HOST_BOOKINGS,
 } from '@/src/data/hostDemoData';
 import { NEHRU_PLACE_CENTER } from '@/src/data/ncrLocations';
+import { formatCurrency as formatCurrencyStrict } from '@/src/pages/driver/utils/parkingFilters';
+
+const formatCurrency = (amount: number, currency?: string): string =>
+  formatCurrencyStrict(amount, currency === 'USD' ? 'USD' : 'INR');
 import { DEMO_PRIMARY_ACCOUNT_ID } from '@/src/services/authService';
 import {
-  createParkingListing,
-  createParkingProperty,
-  getBusinessProfilesByOwner,
-  getOwnerProperties,
-  updateParkingProperty,
+  bookingService,
+  getHostEarningsLedger,
+  pauseListing,
+  resumeApprovedListing,
+  submitListingForApproval,
+  type AuthorizedFacilityBundle,
+  type BookingRecord,
+  type HostEarningsLedgerSummary,
 } from '@/src/services';
 import type { BusinessProperty } from '@/src/types/account';
-import type { ParkingPropertyRow } from '@/src/types/database';
+import type { DbFacilityPermission } from '@/src/types/database';
 import type { ParkingMapMarker } from '@/src/types/location';
 import { cn } from '@/src/utils/cn';
 
@@ -61,6 +78,14 @@ export interface BusinessDashboardProps {
   openAddModalOnMount?: boolean;
 }
 
+function hasFacilityPerm(
+  bundle: AuthorizedFacilityBundle,
+  perm: DbFacilityPermission
+): boolean {
+  if (bundle.effectivePermissions === 'full_owner') return true;
+  return bundle.effectivePermissions.includes(perm);
+}
+
 export function BusinessDashboard({
   initialTab = 'properties',
   openAddModalOnMount = false,
@@ -70,36 +95,54 @@ export function BusinessDashboard({
   const baseRoute = pathname.startsWith(BUSINESS_ROUTES.ALIAS_DASHBOARD)
     ? BUSINESS_ROUTES.ALIAS_DASHBOARD
     : BUSINESS_ROUTES.DASHBOARD;
+
   const { account, authUser, isLiveBackend, businessProfile, customerProfile } =
     useAuth();
+  const operatorCtx = useOperatorFacilityContext();
+
   const [activeTab, setActiveTab] = useState<BusinessTab>(initialTab);
   const [isRoleModalOpen, setIsRoleModalOpen] = useState(false);
-  const [isAddPropertyModalOpen, setIsAddPropertyModalOpen] = useState(
-    openAddModalOnMount
-  );
-  const [editingProperty, setEditingProperty] =
-    useState<ParkingPropertyRow | null>(null);
+
+  // Live facility editor & governance state
+  const [isLiveEditorOpen, setIsLiveEditorOpen] = useState(false);
+  const [editingBundle, setEditingBundle] =
+    useState<AuthorizedFacilityBundle | null>(null);
+  const [confirmPauseBundle, setConfirmPauseBundle] =
+    useState<AuthorizedFacilityBundle | null>(null);
+  const [isMutatingStatus, setIsMutatingStatus] = useState(false);
+
+  // Active facility filter: 'all' or specific listingId
+  const [facilityFilter, setFacilityFilter] = useState<string>('all');
+
+  // Demo mode modal & local state
+  const [isDemoModalOpen, setIsDemoModalOpen] = useState(false);
+  const [editingDemoId, setEditingDemoId] = useState<string | null>(null);
 
   useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab]);
 
   useEffect(() => {
-    if (openAddModalOnMount) {
-      setIsAddPropertyModalOpen(true);
+    if (!openAddModalOnMount) return;
+    if (isLiveBackend && authUser) {
+      setEditingBundle(null);
+      setIsLiveEditorOpen(true);
+    } else {
+      setIsDemoModalOpen(true);
     }
-  }, [openAddModalOnMount]);
-  const [editingDemoId, setEditingDemoId] = useState<string | null>(null);
+  }, [authUser, isLiveBackend, openAddModalOnMount]);
 
-  const [liveProperties, setLiveProperties] = useState<
-    readonly ParkingPropertyRow[]
-  >([]);
-  const [liveLoadError, setLiveLoadError] = useState<string | null>(null);
-  const [liveBusinessProfileId, setLiveBusinessProfileId] = useState<
-    string | null
-  >(null);
-  const [isLoadingLive, setIsLoadingLive] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
+  const liveFacilities = operatorCtx?.facilities ?? [];
+  const activeBusinessProfileId = operatorCtx?.activeBusinessProfileId ?? null;
+  const isLoadingLive = operatorCtx?.isLoading ?? false;
+  const liveLoadError = operatorCtx?.errorMessage ?? null;
+
+  const [liveBookings, setLiveBookings] = useState<readonly BookingRecord[]>(
+    []
+  );
+  const [liveLedger, setLiveLedger] =
+    useState<HostEarningsLedgerSummary | null>(null);
+  const [isLoadingOps, setIsLoadingOps] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState<{
     variant: 'success' | 'error';
     message: string;
@@ -117,34 +160,47 @@ export function BusinessDashboard({
   const [locationDraft, setLocationDraft] =
     useState<ConfirmedOwnerLocationValue | null>(null);
 
-  const loadPartnerLiveProperties = useCallback(async () => {
+  const visibleLiveBundles = useMemo(() => {
+    if (facilityFilter === 'all') return liveFacilities;
+    return liveFacilities.filter((b) => b.listing.id === facilityFilter);
+  }, [facilityFilter, liveFacilities]);
+
+  const loadBookingsAndLedger = useCallback(async () => {
     if (!isLiveBackend || !authUser) {
-      setLiveProperties([]);
-      setLiveLoadError(null);
+      setLiveBookings([]);
+      setLiveLedger(null);
       return;
     }
-    setIsLoadingLive(true);
-    setLiveLoadError(null);
-    const [bpRes, propRes] = await Promise.all([
-      getBusinessProfilesByOwner(authUser.id),
-      getOwnerProperties(authUser.id),
-    ]);
-    setIsLoadingLive(false);
 
-    if (bpRes.ok && bpRes.data.length > 0) {
-      setLiveBusinessProfileId(bpRes.data[0].id);
+    const targetIds = visibleLiveBundles
+      .filter((b) => hasFacilityPerm(b, 'view_bookings') || hasFacilityPerm(b, 'view_performance'))
+      .map((b) => b.listing.id);
+
+    setIsLoadingOps(true);
+    const [bookingsRes, ledgerRes] = await Promise.all([
+      bookingService.fetchHostBookingsForListings(targetIds),
+      getHostEarningsLedger(targetIds, authUser.id),
+    ]);
+    setIsLoadingOps(false);
+
+    if (bookingsRes.ok) {
+      setLiveBookings(bookingsRes.data);
     }
-    if (propRes.ok) {
-      setLiveProperties(propRes.data);
-    } else {
-      setLiveProperties([]);
-      setLiveLoadError(propRes.error.message);
+    if (ledgerRes.ok) {
+      setLiveLedger(ledgerRes.data);
     }
-  }, [authUser, isLiveBackend]);
+  }, [authUser, isLiveBackend, visibleLiveBundles]);
 
   useEffect(() => {
-    void loadPartnerLiveProperties();
-  }, [loadPartnerLiveProperties]);
+    void loadBookingsAndLedger();
+  }, [loadBookingsAndLedger]);
+
+  const handleFacilitySwitcherChange = (nextVal: string) => {
+    setFacilityFilter(nextVal);
+    if (nextVal !== 'all') {
+      operatorCtx?.selectFacility(nextVal);
+    }
+  };
 
   const partnerProperties = useMemo(
     () =>
@@ -152,52 +208,65 @@ export function BusinessDashboard({
     [properties, account?.accountId]
   );
 
-  const partnerBookings = useMemo(() => {
-    const targetAccountId = isLiveBackend
-      ? DEMO_PRIMARY_ACCOUNT_ID
-      : account?.accountId;
+  const demoPartnerBookings = useMemo(() => {
+    const targetAccountId = account?.accountId ?? DEMO_PRIMARY_ACCOUNT_ID;
     return DEMO_HOST_BOOKINGS.filter(
       (item) =>
         item.accountId === targetAccountId &&
         item.roleScope === 'business-partner'
     );
-  }, [account?.accountId, isLiveBackend]);
+  }, [account?.accountId]);
 
   const totalBays = useMemo(
-    () => partnerProperties.reduce((sum, prop) => sum + prop.totalBaysDemo, 0),
+    () =>
+      isLiveBackend
+        ? visibleLiveBundles.reduce(
+            (sum, b) => sum + b.listing.total_capacity,
+            0
+          )
+        : partnerProperties.reduce((sum, prop) => sum + prop.totalBaysDemo, 0),
+    [isLiveBackend, partnerProperties, visibleLiveBundles]
+  );
+
+  const monthlyRevenueEstimate = useMemo(
+    () =>
+      partnerProperties.reduce(
+        (sum, prop) => sum + prop.monthlyRevenueEstimate,
+        0
+      ),
     [partnerProperties]
   );
 
-  const monthlyRevenueEstimate = useMemo(() => {
-    if (isLiveBackend) {
-      return DEMO_BUSINESS_PROPERTIES.filter(
-        (prop) => prop.partnerAccountId === DEMO_PRIMARY_ACCOUNT_ID
-      ).reduce((sum, prop) => sum + prop.monthlyRevenueEstimate, 0);
-    }
-    return partnerProperties.reduce(
-      (sum, prop) => sum + prop.monthlyRevenueEstimate,
-      0
-    );
-  }, [isLiveBackend, partnerProperties]);
-
   const propertyMapMarkers = useMemo<readonly ParkingMapMarker[]>(() => {
     if (isLiveBackend) {
-      return liveProperties
+      return visibleLiveBundles
         .filter(
-          (p) => typeof p.latitude === 'number' && typeof p.longitude === 'number'
+          (b) =>
+            typeof b.property.latitude === 'number' &&
+            typeof b.property.longitude === 'number'
         )
-        .map((p) => ({
-          id: p.id,
-          propertyId: p.id,
-          title: p.property_name,
-          locality: p.locality,
-          city: p.city,
-          landmark: p.landmark,
-          entranceDescription: p.parking_entrance_description,
-          coordinates: { latitude: p.latitude!, longitude: p.longitude! },
-          isConfirmedLocation: p.location_confirmed,
-          isDemoData: false,
-        }));
+        .map((b) => {
+          const hourly = b.activePricing.find(
+            (p) => p.pricing_unit === 'hourly'
+          );
+          return {
+            id: b.listing.id,
+            propertyId: b.property.id,
+            title: b.listing.title,
+            locality: b.property.locality,
+            city: b.property.city,
+            landmark: b.property.landmark,
+            entranceDescription: b.property.parking_entrance_description,
+            coordinates: {
+              latitude: b.property.latitude!,
+              longitude: b.property.longitude!,
+            },
+            hourlyRate: hourly ? Number(hourly.amount) : undefined,
+            currency: hourly?.currency ?? 'INR',
+            isConfirmedLocation: b.property.location_confirmed,
+            isDemoData: false,
+          };
+        });
     }
 
     return partnerProperties
@@ -217,7 +286,15 @@ export function BusinessDashboard({
         isConfirmedLocation: true,
         isDemoData: true,
       }));
-  }, [isLiveBackend, liveProperties, partnerProperties]);
+  }, [isLiveBackend, partnerProperties, visibleLiveBundles]);
+
+  const titleByListingId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const bundle of liveFacilities) {
+      map.set(bundle.listing.id, bundle.listing.title);
+    }
+    return map;
+  }, [liveFacilities]);
 
   const handleLocationChange = useCallback(
     (value: ConfirmedOwnerLocationValue) => {
@@ -227,44 +304,22 @@ export function BusinessDashboard({
   );
 
   const openCreateModal = () => {
-    setEditingProperty(null);
+    setSaveFeedback(null);
+    if (isLiveBackend && authUser) {
+      setEditingBundle(null);
+      setIsLiveEditorOpen(true);
+      return;
+    }
+
     setEditingDemoId(null);
     setNewPropName('');
     setNewBays('30');
     setNewRate('4.50');
     setLocationDraft(null);
-    setSaveFeedback(null);
-    setIsAddPropertyModalOpen(true);
+    setIsDemoModalOpen(true);
   };
 
-  const openEditLiveProperty = (prop: ParkingPropertyRow) => {
-    setEditingProperty(prop);
-    setEditingDemoId(null);
-    setNewPropName(prop.property_name);
-    setLocationDraft({
-      address: {
-        country: prop.country,
-        state: prop.state,
-        city: prop.city,
-        locality: prop.locality,
-        streetAddress: prop.street_address,
-        landmark: prop.landmark ?? '',
-        pincode: prop.pincode,
-        entranceDescription: prop.parking_entrance_description ?? '',
-      },
-      coordinates:
-        typeof prop.latitude === 'number' && typeof prop.longitude === 'number'
-          ? { latitude: prop.latitude, longitude: prop.longitude }
-          : null,
-      accuracyMeters: prop.location_accuracy_meters,
-      locationSource: prop.location_source,
-      locationConfirmed: prop.location_confirmed,
-    });
-    setSaveFeedback(null);
-    setIsAddPropertyModalOpen(true);
-  };
-
-  const handleSaveProperty = async () => {
+  const handleSaveDemoProperty = () => {
     setSaveFeedback(null);
     if (!account || !newPropName.trim() || !locationDraft) return;
     if (!locationDraft.locationConfirmed) {
@@ -275,96 +330,8 @@ export function BusinessDashboard({
       return;
     }
 
-    const { address, coordinates, accuracyMeters, locationSource } =
-      locationDraft;
+    const { address, coordinates } = locationDraft;
     const bays = Math.max(1, Number(newBays) || 20);
-
-    if (isLiveBackend && authUser) {
-      setIsSaving(true);
-      if (editingProperty) {
-        const res = await updateParkingProperty(editingProperty.id, {
-          property_name: newPropName.trim(),
-          country: address.country.trim(),
-          state: address.state.trim(),
-          city: address.city.trim(),
-          locality: address.locality.trim(),
-          street_address: (address.streetAddress ?? '').trim(),
-          landmark: address.landmark?.trim() || null,
-          pincode: (address.pincode ?? '').trim(),
-          parking_entrance_description:
-            address.entranceDescription?.trim() || null,
-          latitude: coordinates ? coordinates.latitude : null,
-          longitude: coordinates ? coordinates.longitude : null,
-          location_accuracy_meters: accuracyMeters,
-          location_source: locationSource,
-          location_confirmed: true,
-        });
-        setIsSaving(false);
-        if (!res.ok) {
-          setSaveFeedback({ variant: 'error', message: res.error.message });
-          return;
-        }
-        setSaveFeedback({
-          variant: 'success',
-          message: 'Commercial property location updated in Supabase.',
-        });
-      } else {
-        const propRes = await createParkingProperty({
-          owner_user_id: authUser.id,
-          business_profile_id: liveBusinessProfileId,
-          property_name: newPropName.trim(),
-          property_type: 'commercial_garage',
-          country: address.country.trim(),
-          state: address.state.trim(),
-          city: address.city.trim(),
-          locality: address.locality.trim(),
-          street_address: (address.streetAddress ?? '').trim(),
-          landmark: address.landmark?.trim() || null,
-          pincode: (address.pincode ?? '').trim(),
-          parking_entrance_description:
-            address.entranceDescription?.trim() || null,
-          latitude: coordinates ? coordinates.latitude : null,
-          longitude: coordinates ? coordinates.longitude : null,
-          location_accuracy_meters: accuracyMeters,
-          location_source: locationSource,
-          location_confirmed: true,
-        });
-        if (!propRes.ok) {
-          setIsSaving(false);
-          setSaveFeedback({ variant: 'error', message: propRes.error.message });
-          return;
-        }
-        const listingRes = await createParkingListing({
-          property_id: propRes.data.id,
-          owner_user_id: authUser.id,
-          title: newPropName.trim(),
-          parking_category: 'commercial_structure',
-          covered: true,
-          total_capacity: bays,
-          status: 'active',
-        });
-        setIsSaving(false);
-        if (!listingRes.ok) {
-          setSaveFeedback({
-            variant: 'error',
-            message: `Property saved, but listing creation failed: ${listingRes.error.message}`,
-          });
-          await loadPartnerLiveProperties();
-          return;
-        }
-        setSaveFeedback({
-          variant: 'success',
-          message:
-            'Commercial property, confirmed entrance coordinates, and listing saved to Supabase.',
-        });
-      }
-
-      await loadPartnerLiveProperties();
-      setIsAddPropertyModalOpen(false);
-      return;
-    }
-
-    // Demo Mode fallback
     const rate = Math.max(1, Number(newRate) || 4);
     const created: DemoBusinessPropertyWithCoords = {
       id: editingDemoId ?? `biz-prop-${Date.now()}`,
@@ -388,21 +355,82 @@ export function BusinessDashboard({
         ? prev.map((item) => (item.id === editingDemoId ? created : item))
         : [created, ...prev]
     );
-    setIsAddPropertyModalOpen(false);
+    setIsDemoModalOpen(false);
   };
+
+  const handleSubmitForApproval = async (bundle: AuthorizedFacilityBundle) => {
+    setSaveFeedback(null);
+    setIsMutatingStatus(true);
+    const res = await submitListingForApproval(bundle.listing.id);
+    setIsMutatingStatus(false);
+
+    if (!res.ok) {
+      setSaveFeedback({ variant: 'error', message: res.error.message });
+      return;
+    }
+    setSaveFeedback({
+      variant: 'success',
+      message: `"${bundle.listing.title}" submitted for Admin approval.`,
+    });
+    await operatorCtx?.refreshPortfolio();
+  };
+
+  const handleConfirmPause = async () => {
+    if (!confirmPauseBundle) return;
+    setIsMutatingStatus(true);
+    const res = await pauseListing(confirmPauseBundle.listing.id);
+    setIsMutatingStatus(false);
+
+    if (!res.ok) {
+      setSaveFeedback({ variant: 'error', message: res.error.message });
+      setConfirmPauseBundle(null);
+      return;
+    }
+
+    setSaveFeedback({
+      variant: 'success',
+      message: `"${confirmPauseBundle.listing.title}" paused from public discovery.`,
+    });
+    setConfirmPauseBundle(null);
+    await operatorCtx?.refreshPortfolio();
+  };
+
+  const handleResumeListing = async (bundle: AuthorizedFacilityBundle) => {
+    setSaveFeedback(null);
+    setIsMutatingStatus(true);
+    const res = await resumeApprovedListing(bundle.listing);
+    setIsMutatingStatus(false);
+
+    if (!res.ok) {
+      setSaveFeedback({ variant: 'error', message: res.error.message });
+      return;
+    }
+    setSaveFeedback({
+      variant: 'success',
+      message: `"${bundle.listing.title}" resumed to active discovery.`,
+    });
+    await operatorCtx?.refreshPortfolio();
+  };
+
+  const activeLiveCount = visibleLiveBundles.filter(
+    (b) => b.listing.status === 'active'
+  ).length;
+  const pendingApprovalCount = visibleLiveBundles.filter(
+    (b) => b.listing.status === 'pending_approval'
+  ).length;
 
   return (
     <Container maxWidth="xl" className="space-y-6 py-6 sm:py-8">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="success">Business Partner</Badge>
+            <Badge variant="success">Business Partner / Operator</Badge>
             <Badge variant="info" showIcon={false}>
               Account: {account?.accountId}
             </Badge>
           </div>
           <h1 className="text-2xl font-extrabold tracking-tight text-[var(--spotza-deep-forest)] sm:text-3xl">
-            Business Dashboard
+            Operator Dashboard
           </h1>
           <p className="text-sm text-[var(--spotza-text-secondary)]">
             {businessProfile?.businessName} · Managed by{' '}
@@ -420,6 +448,21 @@ export function BusinessDashboard({
             onClick={() => setIsRoleModalOpen(true)}
           >
             Switch Role
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            leftIcon={<Users className="h-4 w-4" />}
+            onClick={() => navigate(`${baseRoute}/staff`)}
+          >
+            Staff Permissions
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => navigate(`${baseRoute}/multi-facility`)}
+          >
+            Portfolio Overview
           </Button>
           <Button
             variant="outline"
@@ -442,76 +485,143 @@ export function BusinessDashboard({
             leftIcon={<Plus className="h-4 w-4" />}
             onClick={openCreateModal}
           >
-            {isLiveBackend ? 'Add Commercial Property' : 'Add Demo Property'}
+            {isLiveBackend ? 'Add Commercial Facility' : 'Add Demo Property'}
           </Button>
         </div>
       </div>
 
-      <Alert variant="info" title="Commercial Property Location Management">
+      {isLiveBackend && liveFacilities.length > 0 && (
+        <Card padding="md">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+            <div className="w-full max-w-md">
+              <Select
+                label="Active Facility Scope Switcher"
+                options={[
+                  {
+                    value: 'all',
+                    label: `All Authorized Facilities (${liveFacilities.length})`,
+                  },
+                  ...liveFacilities.map((b) => ({
+                    value: b.listing.id,
+                    label: `${b.listing.title} — ${b.property.locality}, ${b.property.city}`,
+                  })),
+                ]}
+                value={facilityFilter}
+                onChange={(e) => handleFacilitySwitcherChange(e.target.value)}
+              />
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => navigate(`${baseRoute}/pricing`)}
+              >
+                Pricing &amp; Availability
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => navigate(`${baseRoute}/complaints`)}
+              >
+                Complaints &amp; Disputes
+              </Button>
+            </div>
+          </div>
+        </Card>
+      )}
+
+      <Alert variant="info" title="Commercial Facility Governance & Staff Scoping">
         {isLiveBackend
-          ? 'Commercial properties require confirmed parking entrance pins and save directly to Supabase under your partner account.'
+          ? 'Manage commercial hubs, facility approval submissions, rate schedules, and staff permissions scoped strictly to your business organization.'
           : `Commercial properties are scoped to ${account?.accountId} in Demo Mode.`}
       </Alert>
 
       {isLiveBackend && liveLoadError && (
-        <Alert variant="warning" title="Supabase Commercial Query Unavailable">
-          {liveLoadError} Database tables may not be migrated yet; sample
-          operational previews remain available.
+        <Alert variant="warning" title="Supabase Commercial Query Warning">
+          {liveLoadError}
         </Alert>
       )}
 
       {saveFeedback && (
         <Alert
           variant={saveFeedback.variant}
-          title={saveFeedback.variant === 'success' ? 'Saved' : 'Action Required'}
+          title={saveFeedback.variant === 'success' ? 'Updated' : 'Action Required'}
         >
           {saveFeedback.message}
         </Alert>
       )}
 
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-4">
         <Card padding="md">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-[var(--spotza-text-secondary)]">
-              Managed Properties
+              Authorized Facilities
             </span>
             <Building2 className="h-4 w-4 text-[var(--spotza-emerald)]" />
           </div>
           <p className="mt-2 text-2xl font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
-            {isLiveBackend ? liveProperties.length : partnerProperties.length}
+            {isLiveBackend ? visibleLiveBundles.length : partnerProperties.length}
           </p>
           <p className="mt-0.5 text-xs text-[var(--spotza-text-secondary)]">
-            {isLiveBackend ? 'Saved in Supabase' : `${totalBays} total demo bays`}
+            {totalBays} total capacity bays
           </p>
         </Card>
 
         <Card padding="md">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-[var(--spotza-text-secondary)]">
-              Partner Demo Bookings
+              Approval Status
+            </span>
+            <Building2 className="h-4 w-4 text-[var(--spotza-emerald)]" />
+          </div>
+          <p className="mt-2 text-2xl font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
+            {isLiveBackend ? activeLiveCount : partnerProperties.length} Live
+          </p>
+          <p className="mt-0.5 text-xs text-[var(--spotza-text-secondary)]">
+            {isLiveBackend
+              ? `${pendingApprovalCount} pending Admin review`
+              : 'Demo preview'}
+          </p>
+        </Card>
+
+        <Card padding="md">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-[var(--spotza-text-secondary)]">
+              {isLiveBackend ? 'Scoped Bookings' : 'Partner Demo Bookings'}
             </span>
             <CalendarCheck2 className="h-4 w-4 text-[var(--spotza-emerald)]" />
           </div>
           <p className="mt-2 text-2xl font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
-            {partnerBookings.length}
+            {isLiveBackend ? liveBookings.length : demoPartnerBookings.length}
           </p>
           <p className="mt-0.5 text-xs text-[var(--spotza-text-secondary)]">
-            Sample commercial reservations
+            {isLiveBackend
+              ? isLoadingOps
+                ? 'Refreshing...'
+                : 'Confirmed & pending reservations'
+              : 'Sample commercial reservations'}
           </p>
         </Card>
 
         <Card padding="md">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-[var(--spotza-text-secondary)]">
-              Estimated Monthly Projection
+              {isLiveBackend ? 'Net Operator Earnings' : 'Estimated Projection'}
             </span>
             <DollarSign className="h-4 w-4 text-[var(--spotza-emerald)]" />
           </div>
           <p className="mt-2 text-2xl font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
-            ${monthlyRevenueEstimate.toLocaleString()}
+            {isLiveBackend
+              ? formatCurrency(
+                  liveLedger?.netOwnerEarnings ?? 0,
+                  liveLedger?.currency ?? 'INR'
+                )
+              : `$${monthlyRevenueEstimate.toLocaleString()}`}
           </p>
           <p className="mt-0.5 text-xs text-[var(--spotza-text-secondary)]">
-            Demo estimate only
+            {isLiveBackend
+              ? `Available: ${formatCurrency(liveLedger?.availableBalance ?? 0, liveLedger?.currency ?? 'INR')}`
+              : 'Demo estimate only'}
           </p>
         </Card>
       </div>
@@ -526,12 +636,12 @@ export function BusinessDashboard({
             {
               id: 'properties',
               label: isLiveBackend
-                ? `Managed Properties (${liveProperties.length})`
+                ? `Managed Facilities (${visibleLiveBundles.length})`
                 : `Managed Properties (${partnerProperties.length})`,
             },
             {
               id: 'bookings',
-              label: `Partner Bookings (${partnerBookings.length})`,
+              label: `Partner Bookings (${isLiveBackend ? liveBookings.length : demoPartnerBookings.length})`,
             },
             { id: 'revenue', label: 'Operations Summary' },
           ] as const
@@ -578,67 +688,203 @@ export function BusinessDashboard({
               {isLoadingLive ? (
                 <Card padding="md">
                   <p className="text-sm text-[var(--spotza-text-secondary)]">
-                    Loading commercial properties from Supabase...
+                    Loading commercial facilities from Supabase...
                   </p>
                 </Card>
-              ) : liveProperties.length === 0 ? (
+              ) : visibleLiveBundles.length === 0 ? (
                 <div className="md:col-span-2">
                   <EmptyState
-                    title="No commercial properties saved yet"
-                    description="Add a property to confirm its parking entrance coordinates and save to Supabase."
+                    title="No commercial facilities found"
+                    description="Add a commercial facility to confirm entrance coordinates, upload photos, set capacity, and submit for approval."
                     action={
                       <Button variant="primary" size="sm" onClick={openCreateModal}>
-                        Add Commercial Property
+                        Add Commercial Facility
                       </Button>
                     }
                   />
                 </div>
               ) : (
-                liveProperties.map((prop) => (
-                  <Card
-                    key={prop.id}
-                    header={
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <h2 className="text-base font-bold text-[var(--spotza-deep-forest)]">
-                            {prop.property_name}
-                          </h2>
-                          <p className="mt-0.5 flex items-center gap-1 text-xs text-[var(--spotza-text-secondary)]">
-                            <MapPin className="h-3.5 w-3.5 text-[var(--spotza-emerald)]" />
-                            {prop.locality}, {prop.city} {prop.pincode}
-                          </p>
+                visibleLiveBundles.map((bundle) => {
+                  const { listing, property, activePricing, facilities, images } =
+                    bundle;
+                  const hourly = activePricing.find(
+                    (p) => p.pricing_unit === 'hourly'
+                  );
+                  const canEditFacility = hasFacilityPerm(bundle, 'edit_facility');
+                  const canPricing =
+                    hasFacilityPerm(bundle, 'view_pricing') ||
+                    hasFacilityPerm(bundle, 'edit_pricing') ||
+                    hasFacilityPerm(bundle, 'manage_availability');
+                  const canComplaints = hasFacilityPerm(
+                    bundle,
+                    'view_complaints'
+                  );
+
+                  return (
+                    <Card
+                      key={listing.id}
+                      header={
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <h2 className="text-base font-bold text-[var(--spotza-deep-forest)]">
+                              {listing.title}
+                            </h2>
+                            <p className="mt-0.5 flex items-center gap-1 text-xs text-[var(--spotza-text-secondary)]">
+                              <MapPin className="h-3.5 w-3.5 text-[var(--spotza-emerald)]" />
+                              {property.locality}, {property.city} {property.pincode}
+                            </p>
+                          </div>
+                          <div className="flex flex-col items-end gap-1">
+                            <FacilityStatusBadge status={listing.status} />
+                            <Badge variant="default" showIcon={false}>
+                              {bundle.effectivePermissions === 'full_owner'
+                                ? 'Operator Owner'
+                                : `Staff (${bundle.effectivePermissions.length} perms)`}
+                            </Badge>
+                          </div>
                         </div>
-                        <Badge
-                          variant={prop.location_confirmed ? 'success' : 'warning'}
-                        >
-                          {prop.location_confirmed ? 'Pin Confirmed' : 'Unconfirmed'}
-                        </Badge>
+                      }
+                    >
+                      <div className="space-y-3 text-xs text-[var(--spotza-text-secondary)]">
+                        {listing.status === 'rejected' &&
+                          listing.rejected_reason && (
+                            <Alert variant="error" title="Admin Review Note">
+                              {listing.rejected_reason}
+                            </Alert>
+                          )}
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge variant="default" showIcon={false}>
+                            {listing.total_capacity} Bays
+                          </Badge>
+                          <Badge variant="default" showIcon={false}>
+                            {listing.covered ? 'Covered' : 'Uncovered'}
+                          </Badge>
+                          {listing.valet_available && (
+                            <Badge variant="info" showIcon={false}>
+                              Valet
+                            </Badge>
+                          )}
+                          {hourly && (
+                            <Badge variant="success" showIcon={false}>
+                              {formatCurrency(
+                                Number(hourly.amount),
+                                hourly.currency
+                              )}
+                              /hr
+                            </Badge>
+                          )}
+                        </div>
+
+                        <p>
+                          Vehicles:{' '}
+                          <span className="font-semibold text-[var(--spotza-deep-forest)]">
+                            {(listing.supported_vehicle_categories ?? ['car']).join(
+                              ', '
+                            )}
+                          </span>{' '}
+                          · {facilities.length} amenities · {images.length} photos
+                        </p>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--spotza-border-subtle)] pt-3">
+                          <div className="flex flex-wrap gap-2">
+                            {canEditFacility && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                leftIcon={<Edit3 className="h-3.5 w-3.5" />}
+                                onClick={() => {
+                                  setEditingBundle(bundle);
+                                  setIsLiveEditorOpen(true);
+                                }}
+                              >
+                                Edit Facility
+                              </Button>
+                            )}
+                            {canPricing && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                leftIcon={<Clock className="h-3.5 w-3.5" />}
+                                onClick={() => {
+                                  operatorCtx?.selectFacility(listing.id);
+                                  navigate(`${baseRoute}/pricing`);
+                                }}
+                              >
+                                Pricing &amp; Hours
+                              </Button>
+                            )}
+                            {canComplaints && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                leftIcon={
+                                  <MessageSquare className="h-3.5 w-3.5" />
+                                }
+                                onClick={() => {
+                                  operatorCtx?.selectFacility(listing.id);
+                                  navigate(`${baseRoute}/complaints`);
+                                }}
+                              >
+                                Complaints
+                              </Button>
+                            )}
+                          </div>
+
+                          {canEditFacility && (
+                            <div className="flex flex-wrap gap-2">
+                              {(listing.status === 'draft' ||
+                                listing.status === 'rejected') && (
+                                <Button
+                                  variant="primary"
+                                  size="sm"
+                                  isLoading={isMutatingStatus}
+                                  leftIcon={<Send className="h-3.5 w-3.5" />}
+                                  onClick={() =>
+                                    void handleSubmitForApproval(bundle)
+                                  }
+                                >
+                                  Submit for Approval
+                                </Button>
+                              )}
+
+                              {listing.status === 'active' && (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  isLoading={isMutatingStatus}
+                                  leftIcon={
+                                    <PauseCircle className="h-3.5 w-3.5" />
+                                  }
+                                  onClick={() => setConfirmPauseBundle(bundle)}
+                                >
+                                  Pause
+                                </Button>
+                              )}
+
+                              {listing.status === 'paused' &&
+                                listing.approved_at && (
+                                  <Button
+                                    variant="primary"
+                                    size="sm"
+                                    isLoading={isMutatingStatus}
+                                    leftIcon={
+                                      <PlayCircle className="h-3.5 w-3.5" />
+                                    }
+                                    onClick={() =>
+                                      void handleResumeListing(bundle)
+                                    }
+                                  >
+                                    Resume
+                                  </Button>
+                                )}
+                            </div>
+                          )}
+                        </div>
                       </div>
-                    }
-                  >
-                    <div className="space-y-3 text-xs text-[var(--spotza-text-secondary)]">
-                      {prop.parking_entrance_description && (
-                        <p>Entrance: {prop.parking_entrance_description}</p>
-                      )}
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono tabular-nums">
-                          {typeof prop.latitude === 'number' &&
-                          typeof prop.longitude === 'number'
-                            ? `${prop.latitude.toFixed(5)}, ${prop.longitude.toFixed(5)}`
-                            : 'Address only'}
-                        </span>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          leftIcon={<Edit3 className="h-3.5 w-3.5" />}
-                          onClick={() => openEditLiveProperty(prop)}
-                        >
-                          Edit Location
-                        </Button>
-                      </div>
-                    </div>
-                  </Card>
-                ))
+                    </Card>
+                  );
+                })
               )}
             </div>
           ) : (
@@ -695,42 +941,103 @@ export function BusinessDashboard({
 
       {activeTab === 'bookings' && (
         <section
-          aria-label="Business partner demo bookings"
+          aria-label="Business partner bookings"
           className="grid gap-4 md:grid-cols-2"
         >
-          {partnerBookings.map((booking) => (
-            <Card
-              key={booking.id}
-              header={
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-base font-bold text-[var(--spotza-deep-forest)]">
-                    {booking.spaceName}
-                  </h2>
-                  <Badge
-                    variant={
-                      booking.status === 'active'
-                        ? 'success'
-                        : booking.status === 'upcoming'
-                          ? 'info'
-                          : 'default'
-                    }
-                  >
-                    {booking.statusLabel}
-                  </Badge>
-                </div>
-              }
-            >
-              <div className="flex items-center justify-between text-xs text-[var(--spotza-text-secondary)]">
-                <span>
-                  {booking.dateLabel} · {booking.timeRangeLabel} (
-                  {booking.vehicleCategoryLabel})
-                </span>
-                <span className="text-sm font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
-                  Est. ${booking.estimatedPayout.toFixed(2)}
-                </span>
+          {isLiveBackend ? (
+            liveBookings.length === 0 ? (
+              <div className="md:col-span-2">
+                <EmptyState
+                  title="No bookings match the selected facility scope"
+                  description="Reservations made by drivers on your commercial facilities appear here."
+                />
               </div>
-            </Card>
-          ))}
+            ) : (
+              liveBookings.map((booking) => (
+                <Card
+                  key={booking.id}
+                  header={
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <p className="font-mono text-xs text-[var(--spotza-text-secondary)]">
+                          {booking.bookingReference}
+                        </p>
+                        <h2 className="text-base font-bold text-[var(--spotza-deep-forest)]">
+                          {titleByListingId.get(booking.listingId) ?? 'Facility'}
+                        </h2>
+                      </div>
+                      <Badge
+                        variant={
+                          booking.bookingStatus === 'confirmed' ||
+                          booking.bookingStatus === 'active' ||
+                          booking.bookingStatus === 'completed'
+                            ? 'success'
+                            : booking.bookingStatus === 'cancelled' ||
+                                booking.bookingStatus === 'expired'
+                              ? 'error'
+                              : 'warning'
+                        }
+                      >
+                        {booking.bookingStatus}
+                      </Badge>
+                    </div>
+                  }
+                >
+                  <div className="space-y-1.5 text-xs text-[var(--spotza-text-secondary)]">
+                    <p>
+                      {new Date(booking.startDatetime).toLocaleString()} –{' '}
+                      {new Date(booking.endDatetime).toLocaleString()}
+                    </p>
+                    <div className="flex items-center justify-between pt-1">
+                      <span>
+                        Vehicle: {booking.vehicleCategory} · Payment:{' '}
+                        <strong className="text-[var(--spotza-deep-forest)]">
+                          {booking.paymentStatus}
+                        </strong>
+                      </span>
+                      <span className="text-sm font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
+                        {formatCurrency(booking.totalAmount, booking.currency)}
+                      </span>
+                    </div>
+                  </div>
+                </Card>
+              ))
+            )
+          ) : (
+            demoPartnerBookings.map((booking) => (
+              <Card
+                key={booking.id}
+                header={
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-base font-bold text-[var(--spotza-deep-forest)]">
+                      {booking.spaceName}
+                    </h2>
+                    <Badge
+                      variant={
+                        booking.status === 'active'
+                          ? 'success'
+                          : booking.status === 'upcoming'
+                            ? 'info'
+                            : 'default'
+                      }
+                    >
+                      {booking.statusLabel}
+                    </Badge>
+                  </div>
+                }
+              >
+                <div className="flex items-center justify-between text-xs text-[var(--spotza-text-secondary)]">
+                  <span>
+                    {booking.dateLabel} · {booking.timeRangeLabel} (
+                    {booking.vehicleCategoryLabel})
+                  </span>
+                  <span className="text-sm font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
+                    Est. ${booking.estimatedPayout.toFixed(2)}
+                  </span>
+                </div>
+              </Card>
+            ))
+          )}
         </section>
       )}
 
@@ -739,7 +1046,7 @@ export function BusinessDashboard({
           header={
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-bold text-[var(--spotza-deep-forest)]">
-                Commercial Earnings &amp; Operations Preview
+                Commercial Earnings &amp; Operations Summary
               </h2>
               <Button
                 variant="primary"
@@ -751,34 +1058,128 @@ export function BusinessDashboard({
             </div>
           }
         >
-          <div className="space-y-2 text-sm text-[var(--spotza-text-secondary)]">
-            <p>
-              <strong className="text-[var(--spotza-deep-forest)]">
-                Management Scope:
-              </strong>{' '}
-              {businessProfile?.managementScope}
-            </p>
-            <p>
-              <strong className="text-[var(--spotza-deep-forest)]">
-                Business Status:
-              </strong>{' '}
-              {businessProfile?.businessAccountStatusPlaceholder}
-            </p>
-            <p className="text-xs">{businessProfile?.registrationPlaceholder}</p>
-          </div>
+          {isLiveBackend ? (
+            <div className="grid gap-4 sm:grid-cols-4 text-sm">
+              <div>
+                <p className="text-xs text-[var(--spotza-text-secondary)]">
+                  Gross Revenue (Scope)
+                </p>
+                <p className="mt-1 text-lg font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
+                  {formatCurrency(
+                    liveLedger?.grossRevenue ?? 0,
+                    liveLedger?.currency ?? 'INR'
+                  )}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-[var(--spotza-text-secondary)]">
+                  Platform Commission
+                </p>
+                <p className="mt-1 text-lg font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
+                  {formatCurrency(
+                    liveLedger?.ownerCommissionTotal ?? 0,
+                    liveLedger?.currency ?? 'INR'
+                  )}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-[var(--spotza-text-secondary)]">
+                  Net Operator Earnings
+                </p>
+                <p className="mt-1 text-lg font-extrabold tabular-nums text-[var(--spotza-emerald)]">
+                  {formatCurrency(
+                    liveLedger?.netOwnerEarnings ?? 0,
+                    liveLedger?.currency ?? 'INR'
+                  )}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-[var(--spotza-text-secondary)]">
+                  Available Corporate Payout
+                </p>
+                <p className="mt-1 text-lg font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
+                  {formatCurrency(
+                    liveLedger?.availableBalance ?? 0,
+                    liveLedger?.currency ?? 'INR'
+                  )}
+                </p>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-2 text-sm text-[var(--spotza-text-secondary)]">
+              <p>
+                <strong className="text-[var(--spotza-deep-forest)]">
+                  Management Scope:
+                </strong>{' '}
+                {businessProfile?.managementScope}
+              </p>
+              <p>
+                <strong className="text-[var(--spotza-deep-forest)]">
+                  Business Status:
+                </strong>{' '}
+                {businessProfile?.businessAccountStatusPlaceholder}
+              </p>
+              <p className="text-xs">{businessProfile?.registrationPlaceholder}</p>
+            </div>
+          )}
         </Card>
       )}
 
+      {isLiveBackend && authUser && (
+        <FacilityEditorModal
+          isOpen={isLiveEditorOpen}
+          onClose={() => setIsLiveEditorOpen(false)}
+          scope="operator"
+          userId={authUser.id}
+          businessProfileId={activeBusinessProfileId}
+          editingBundle={editingBundle}
+          onSaved={(message) => {
+            setSaveFeedback({ variant: 'success', message });
+            void operatorCtx?.refreshPortfolio();
+          }}
+        />
+      )}
+
       <Modal
-        isOpen={isAddPropertyModalOpen}
-        onClose={() => setIsAddPropertyModalOpen(false)}
-        title={
-          editingProperty
-            ? 'Edit Commercial Property Location'
-            : isLiveBackend
-              ? 'Add Commercial Property & Entrance Pin'
-              : 'Add Demo Commercial Property'
+        isOpen={Boolean(confirmPauseBundle)}
+        onClose={() => setConfirmPauseBundle(null)}
+        title="Pause Commercial Facility?"
+        description={
+          confirmPauseBundle
+            ? `Pausing "${confirmPauseBundle.listing.title}" removes it from new driver search results while keeping existing reservations valid.`
+            : undefined
         }
+        footer={
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setConfirmPauseBundle(null)}
+            >
+              Keep Live
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              isLoading={isMutatingStatus}
+              onClick={() => void handleConfirmPause()}
+            >
+              Pause Facility
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-[var(--spotza-text-secondary)]">
+          Because this facility was previously approved, you can resume it back to
+          active discovery at any time without Admin re-approval unless you
+          edit location or capacity fields.
+        </p>
+      </Modal>
+
+      <Modal
+        isOpen={isDemoModalOpen}
+        onClose={() => setIsDemoModalOpen(false)}
+        title="Add Demo Commercial Property"
         description={`Associated with partner account ${account?.accountId ?? ''}`}
         size="lg"
         footer={
@@ -786,24 +1187,17 @@ export function BusinessDashboard({
             <Button
               variant="outline"
               size="sm"
-              onClick={() => setIsAddPropertyModalOpen(false)}
+              onClick={() => setIsDemoModalOpen(false)}
             >
               Cancel
             </Button>
             <Button
               variant="primary"
               size="sm"
-              isLoading={isSaving}
-              disabled={
-                !newPropName.trim() || !locationDraft?.locationConfirmed
-              }
-              onClick={() => void handleSaveProperty()}
+              disabled={!newPropName.trim() || !locationDraft?.locationConfirmed}
+              onClick={handleSaveDemoProperty}
             >
-              {editingProperty
-                ? 'Save Updated Location'
-                : isLiveBackend
-                  ? 'Save Commercial Property'
-                  : 'Save Demo Property'}
+              Save Demo Property
             </Button>
           </>
         }
@@ -822,53 +1216,23 @@ export function BusinessDashboard({
             onChange={(e) => setNewPropName(e.target.value)}
           />
 
-          {!editingProperty && (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <Input
-                label="Total Bays"
-                type="number"
-                value={newBays}
-                onChange={(e) => setNewBays(e.target.value)}
-              />
-              <Input
-                label="Base Hourly Rate Preview ($)"
-                type="number"
-                value={newRate}
-                onChange={(e) => setNewRate(e.target.value)}
-              />
-            </div>
-          )}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Input
+              label="Total Bays"
+              type="number"
+              value={newBays}
+              onChange={(e) => setNewBays(e.target.value)}
+            />
+            <Input
+              label="Base Hourly Rate Preview ($)"
+              type="number"
+              value={newRate}
+              onChange={(e) => setNewRate(e.target.value)}
+            />
+          </div>
 
           <OwnerLocationEditor
-            key={editingProperty?.id ?? editingDemoId ?? 'new-business-property'}
-            initialValue={
-              editingProperty
-                ? {
-                    address: {
-                      country: editingProperty.country,
-                      state: editingProperty.state,
-                      city: editingProperty.city,
-                      locality: editingProperty.locality,
-                      streetAddress: editingProperty.street_address,
-                      landmark: editingProperty.landmark ?? '',
-                      pincode: editingProperty.pincode,
-                      entranceDescription:
-                        editingProperty.parking_entrance_description ?? '',
-                    },
-                    coordinates:
-                      typeof editingProperty.latitude === 'number' &&
-                      typeof editingProperty.longitude === 'number'
-                        ? {
-                            latitude: editingProperty.latitude,
-                            longitude: editingProperty.longitude,
-                          }
-                        : null,
-                    accuracyMeters: editingProperty.location_accuracy_meters,
-                    locationSource: editingProperty.location_source,
-                    locationConfirmed: editingProperty.location_confirmed,
-                  }
-                : undefined
-            }
+            key={editingDemoId ?? 'new-demo-business-property'}
             onChange={handleLocationChange}
             title="Commercial Property Address & Entrance Pin"
           />

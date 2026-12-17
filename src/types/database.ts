@@ -28,7 +28,13 @@ export type DbBusinessStatus =
 
 export type DbLocationSource = 'manual' | 'gps' | 'map_pin';
 
-export type DbListingStatus = 'draft' | 'active' | 'paused' | 'unavailable';
+export type DbListingStatus =
+  | 'draft'
+  | 'pending_approval'
+  | 'active'
+  | 'rejected'
+  | 'paused'
+  | 'unavailable';
 
 export type DbSpaceStatus =
   | 'available'
@@ -46,7 +52,56 @@ export type DbFacilityType =
   | 'accessible_parking'
   | 'controlled_entry';
 
-export type DbPricingUnit = 'hourly' | 'daily' | 'weekly' | 'monthly';
+export type DbPricingUnit =
+  | 'hourly'
+  | 'daily'
+  | 'overnight'
+  | 'weekly'
+  | 'monthly';
+
+export type DbOperatorStaffStatus =
+  | 'invited'
+  | 'active'
+  | 'suspended'
+  | 'revoked';
+
+export type DbFacilityPermission =
+  | 'view_facility'
+  | 'edit_facility'
+  | 'view_bookings'
+  | 'manage_bookings'
+  | 'view_pricing'
+  | 'edit_pricing'
+  | 'manage_availability'
+  | 'view_complaints'
+  | 'respond_complaints'
+  | 'view_performance';
+
+export type DbComplaintCategory =
+  | 'access_issue'
+  | 'billing_dispute'
+  | 'facility_condition'
+  | 'damage_claim'
+  | 'overstay_dispute'
+  | 'staff_conduct'
+  | 'other';
+
+export type DbComplaintStatus =
+  | 'submitted'
+  | 'under_review'
+  | 'response_submitted'
+  | 'escalated'
+  | 'resolved'
+  | 'rejected'
+  | 'closed';
+
+export type DbComplaintActorRole =
+  | 'driver'
+  | 'owner'
+  | 'operator'
+  | 'gatekeeper'
+  | 'staff'
+  | 'admin';
 
 export type DbDurationMode = 'hourly' | 'daily' | 'weekly' | 'monthly' | 'custom';
 
@@ -307,6 +362,14 @@ export type ParkingListingRow = {
   covered: boolean;
   total_capacity: number;
   status: DbListingStatus;
+  approved_at: string | null;
+  approved_by: string | null;
+  submitted_for_approval_at: string | null;
+  rejected_reason: string | null;
+  self_parking_available: boolean;
+  valet_available: boolean;
+  booking_conditions: string;
+  supported_vehicle_categories: DbVehicleType[];
   created_at: string;
   updated_at: string;
 };
@@ -321,15 +384,24 @@ export type ParkingListingInsert = {
   covered?: boolean;
   total_capacity: number;
   status?: DbListingStatus;
+  self_parking_available?: boolean;
+  valet_available?: boolean;
+  booking_conditions?: string;
+  supported_vehicle_categories?: DbVehicleType[];
 };
 
 export type ParkingListingUpdate = {
+  property_id?: string;
   title?: string;
   description?: string;
   parking_category?: string;
   covered?: boolean;
   total_capacity?: number;
   status?: DbListingStatus;
+  self_parking_available?: boolean;
+  valet_available?: boolean;
+  booking_conditions?: string;
+  supported_vehicle_categories?: DbVehicleType[];
 };
 
 export type ParkingSpaceRow = {
@@ -378,6 +450,8 @@ export type ParkingPricingRow = {
   currency: string;
   minimum_duration: number;
   maximum_duration: number | null;
+  effective_from: string;
+  effective_until: string | null;
   is_active: boolean;
   created_at: string;
   updated_at: string;
@@ -392,6 +466,8 @@ export type ParkingPricingInsert = {
   currency?: string;
   minimum_duration?: number;
   maximum_duration?: number | null;
+  effective_from?: string;
+  effective_until?: string | null;
   is_active?: boolean;
 };
 
@@ -400,6 +476,8 @@ export type ParkingPricingUpdate = {
   currency?: string;
   minimum_duration?: number;
   maximum_duration?: number | null;
+  effective_from?: string;
+  effective_until?: string | null;
   is_active?: boolean;
 };
 
@@ -1010,6 +1088,122 @@ export type NearbyListingResultRow = {
   currency: string;
 };
 
+export type OperatorStaffMembershipRow = {
+  id: string;
+  business_profile_id: string;
+  owner_user_id: string;
+  staff_user_id: string | null;
+  invited_email: string;
+  staff_name: string;
+  role_label: string;
+  status: DbOperatorStaffStatus;
+  created_by: string | null;
+  accepted_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type OperatorStaffMembershipInsert = {
+  id?: string;
+  business_profile_id: string;
+  owner_user_id: string;
+  staff_user_id?: string | null;
+  invited_email: string;
+  staff_name?: string;
+  role_label?: string;
+  status?: 'invited' | 'active' | 'suspended' | 'revoked';
+  created_by?: string | null;
+};
+
+export type OperatorStaffMembershipUpdate = {
+  staff_name?: string;
+  role_label?: string;
+  status?: DbOperatorStaffStatus;
+  revoked_at?: string | null;
+};
+
+export type OperatorStaffFacilityPermissionRow = {
+  id: string;
+  membership_id: string;
+  listing_id: string;
+  permissions: DbFacilityPermission[];
+  granted_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type OperatorStaffFacilityPermissionInsert = {
+  id?: string;
+  membership_id: string;
+  listing_id: string;
+  permissions: DbFacilityPermission[];
+  granted_by?: string | null;
+};
+
+export type OperatorStaffFacilityPermissionUpdate = {
+  permissions?: DbFacilityPermission[];
+  granted_by?: string | null;
+};
+
+export type FacilityComplaintRow = {
+  id: string;
+  complaint_reference: string;
+  listing_id: string;
+  booking_id: string | null;
+  submitted_by_user_id: string | null;
+  submitted_by_role: Exclude<DbComplaintActorRole, 'staff'>;
+  category: DbComplaintCategory;
+  subject: string;
+  description: string;
+  evidence_paths: string[];
+  status: DbComplaintStatus;
+  resolution_notes: string | null;
+  resolved_by: string | null;
+  resolved_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type FacilityComplaintInsert = {
+  id?: string;
+  complaint_reference: string;
+  listing_id: string;
+  booking_id?: string | null;
+  submitted_by_user_id?: string | null;
+  submitted_by_role?: Exclude<DbComplaintActorRole, 'staff'>;
+  category: DbComplaintCategory;
+  subject: string;
+  description: string;
+  evidence_paths?: string[];
+  status?: 'submitted';
+};
+
+export type FacilityComplaintUpdate = {
+  status?: DbComplaintStatus;
+  evidence_paths?: string[];
+  resolution_notes?: string | null;
+};
+
+export type FacilityComplaintResponseRow = {
+  id: string;
+  complaint_id: string;
+  responder_user_id: string;
+  responder_role: Exclude<DbComplaintActorRole, 'gatekeeper'>;
+  message: string;
+  attachment_paths: string[];
+  created_at: string;
+};
+
+export type FacilityComplaintResponseInsert = {
+  id?: string;
+  complaint_id: string;
+  responder_user_id: string;
+  responder_role: Exclude<DbComplaintActorRole, 'gatekeeper'>;
+  message: string;
+  attachment_paths?: string[];
+};
+
 export type Database = {
   public: {
     Tables: {
@@ -1213,6 +1407,30 @@ export type Database = {
         Update: FeatureFlagUpdate;
         Relationships: [];
       };
+      operator_staff_memberships: {
+        Row: OperatorStaffMembershipRow;
+        Insert: OperatorStaffMembershipInsert;
+        Update: OperatorStaffMembershipUpdate;
+        Relationships: [];
+      };
+      operator_staff_facility_permissions: {
+        Row: OperatorStaffFacilityPermissionRow;
+        Insert: OperatorStaffFacilityPermissionInsert;
+        Update: OperatorStaffFacilityPermissionUpdate;
+        Relationships: [];
+      };
+      facility_complaints: {
+        Row: FacilityComplaintRow;
+        Insert: FacilityComplaintInsert;
+        Update: FacilityComplaintUpdate;
+        Relationships: [];
+      };
+      facility_complaint_responses: {
+        Row: FacilityComplaintResponseRow;
+        Insert: FacilityComplaintResponseInsert;
+        Update: Record<string, never>;
+        Relationships: [];
+      };
     };
     Views: {
       public_parking_discovery: {
@@ -1301,6 +1519,39 @@ export type Database = {
           p_estimated_kwh?: number | null;
         };
         Returns: AttachEvChargerResultRow[];
+      };
+      has_facility_permission: {
+        Args: {
+          target_listing_id: string;
+          required_permission?: string;
+        };
+        Returns: boolean;
+      };
+      has_any_facility_permission: {
+        Args: {
+          target_listing_id: string;
+        };
+        Returns: boolean;
+      };
+      upsert_listing_pricing_rate: {
+        Args: {
+          p_listing_id: string;
+          p_vehicle_category: string;
+          p_pricing_unit: string;
+          p_amount: number;
+          p_currency?: string;
+          p_minimum_duration?: number;
+          p_maximum_duration?: number | null;
+          p_effective_from?: string;
+          p_effective_until?: string | null;
+        };
+        Returns: ParkingPricingRow;
+      };
+      accept_staff_invitation: {
+        Args: {
+          p_membership_id: string;
+        };
+        Returns: OperatorStaffMembershipRow;
       };
     };
   };

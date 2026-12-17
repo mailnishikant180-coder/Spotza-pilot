@@ -4,7 +4,7 @@ import { useAuth } from '@/src/app/AuthContext';
 import { useRole } from '@/src/app/RoleContext';
 import { RoleActivationGate } from '@/src/app/RoleActivationGate';
 import { RoleSwitcherModal } from '@/src/app/RoleSwitcherModal';
-import { DashboardSidebarShell } from '@/src/components';
+import { DashboardSidebarShell, OperatorFacilityProvider } from '@/src/components';
 import { getOperatorNavItems } from '@/src/constants/navigation';
 import {
   AUTH_ROUTES,
@@ -58,7 +58,9 @@ export function BusinessLayout() {
           requiredRole="business-partner"
           roleTitle="Business Partner"
         >
-          <Outlet />
+          <OperatorFacilityProvider>
+            <Outlet />
+          </OperatorFacilityProvider>
         </RoleActivationGate>
       </DashboardSidebarShell>
 

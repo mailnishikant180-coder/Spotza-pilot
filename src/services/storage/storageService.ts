@@ -9,7 +9,8 @@ import {
 export type SpotzaStorageBucket =
   | 'parking-images'
   | 'profile-images'
-  | 'business-documents';
+  | 'business-documents'
+  | 'complaint-evidence';
 
 export interface BucketPolicySpec {
   bucket: SpotzaStorageBucket;
@@ -35,6 +36,16 @@ export const STORAGE_BUCKET_SPECS: Record<
     bucket: 'business-documents',
     maxSizeBytes: 10 * 1024 * 1024, // 10 MB
     allowedMimeTypes: ['application/pdf', 'image/jpeg', 'image/png'],
+  },
+  'complaint-evidence': {
+    bucket: 'complaint-evidence',
+    maxSizeBytes: 10 * 1024 * 1024, // 10 MB
+    allowedMimeTypes: [
+      'application/pdf',
+      'image/jpeg',
+      'image/png',
+      'image/webp',
+    ],
   },
 };
 
@@ -106,7 +117,8 @@ export async function uploadToBucket(params: {
 
   if (
     (params.bucket === 'parking-images' ||
-      params.bucket === 'business-documents') &&
+      params.bucket === 'business-documents' ||
+      params.bucket === 'complaint-evidence') &&
     !params.resourceId?.trim()
   ) {
     return createValidationError(

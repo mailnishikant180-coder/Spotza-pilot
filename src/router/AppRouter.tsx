@@ -8,7 +8,6 @@ import {
   BUSINESS_ROUTES,
   DEV_ROUTES,
   NOTIFICATION_ROUTES,
-  OWNER_ROUTES,
   PUBLIC_ROUTES,
   ROUTE_NAMESPACES,
 } from '@/src/constants/routes';
@@ -42,6 +41,26 @@ const BusinessEarningsPage = lazy(() =>
 const BusinessProfile = lazy(() =>
   import('@/src/pages/business-partner/BusinessProfile').then((m) => ({
     default: m.BusinessProfile,
+  }))
+);
+const MultiFacilityPage = lazy(() =>
+  import('@/src/pages/business-partner/MultiFacilityPage').then((m) => ({
+    default: m.MultiFacilityPage,
+  }))
+);
+const StaffManagementPage = lazy(() =>
+  import('@/src/pages/business-partner/StaffManagementPage').then((m) => ({
+    default: m.StaffManagementPage,
+  }))
+);
+const PricingAndAvailabilityPage = lazy(() =>
+  import('@/src/components/host/PricingAndAvailabilityPage').then((m) => ({
+    default: m.PricingAndAvailabilityPage,
+  }))
+);
+const ComplaintsManagementPage = lazy(() =>
+  import('@/src/components/host/ComplaintsManagementPage').then((m) => ({
+    default: m.ComplaintsManagementPage,
   }))
 );
 const BookingPreview = lazy(() =>
@@ -232,9 +251,6 @@ function renderOperatorRoutes(isBusinessAlias: boolean) {
   const overviewPath = isBusinessAlias
     ? BUSINESS_ROUTES.ALIAS_DASHBOARD
     : BUSINESS_ROUTES.DASHBOARD;
-  const facilitiesPath = isBusinessAlias
-    ? BUSINESS_ROUTES.ALIAS_FACILITIES
-    : BUSINESS_ROUTES.FACILITIES;
 
   return (
     <>
@@ -249,62 +265,20 @@ function renderOperatorRoutes(isBusinessAlias: boolean) {
           <BusinessDashboard initialTab="properties" openAddModalOnMount />
         }
       />
-      <Route
-        path="multi-facility"
-        element={
-          <WorkspaceSectionShell
-            title="Multiple Facility Management"
-            roleLabel="Operator / Business Partner"
-            description="Unified multi-site facility grouping, cluster controls, and bulk capacity oversight."
-            overviewPath={overviewPath}
-            secondaryAction={{
-              label: 'View Facilities',
-              path: facilitiesPath,
-            }}
-          />
-        }
-      />
-      <Route
-        path="staff"
-        element={
-          <WorkspaceSectionShell
-            title="Staff Management"
-            roleLabel="Operator / Business Partner"
-            description="Gatekeeper assignments, shift rosters, and terminal access governance."
-            overviewPath={overviewPath}
-          />
-        }
-      />
+      <Route path="multi-facility" element={<MultiFacilityPage />} />
+      <Route path="staff" element={<StaffManagementPage />} />
       <Route
         path="bookings"
         element={<BusinessDashboard initialTab="bookings" />}
       />
       <Route
         path="pricing"
-        element={
-          <WorkspaceSectionShell
-            title="Pricing & Availability"
-            roleLabel="Operator / Business Partner"
-            description="Dynamic rate cards, bay slot schedules, and peak-hour capacity controls."
-            overviewPath={overviewPath}
-            secondaryAction={{
-              label: 'View Facilities',
-              path: facilitiesPath,
-            }}
-          />
-        }
+        element={<PricingAndAvailabilityPage roleScope="operator" />}
       />
       <Route path="earnings" element={<BusinessEarningsPage />} />
       <Route
         path="complaints"
-        element={
-          <WorkspaceSectionShell
-            title="Complaints & Disputes"
-            roleLabel="Operator / Business Partner"
-            description="Driver disputes, gate verification exceptions, and settlement escalations."
-            overviewPath={overviewPath}
-          />
-        }
+        element={<ComplaintsManagementPage roleScope="operator" />}
       />
       <Route
         path="integrations"
@@ -442,28 +416,14 @@ export function AppRouter() {
               <Route
                 path="pricing"
                 element={
-                  <WorkspaceSectionShell
-                    title="Pricing & Availability"
-                    roleLabel="Individual Owner"
-                    description="Hourly rates, weekend windows, and open slot availability for your listed spaces."
-                    overviewPath={OWNER_ROUTES.DASHBOARD}
-                    secondaryAction={{
-                      label: 'Manage My Facilities',
-                      path: OWNER_ROUTES.FACILITIES,
-                    }}
-                  />
+                  <PricingAndAvailabilityPage roleScope="individual_owner" />
                 }
               />
               <Route path="earnings" element={<OwnerEarningsPage />} />
               <Route
                 path="complaints"
                 element={
-                  <WorkspaceSectionShell
-                    title="Complaints"
-                    roleLabel="Individual Owner"
-                    description="Driver feedback, parking access issues, and resolution tracking."
-                    overviewPath={OWNER_ROUTES.DASHBOARD}
-                  />
+                  <ComplaintsManagementPage roleScope="individual_owner" />
                 }
               />
               <Route path="profile" element={<OwnerProfile />} />

@@ -4,11 +4,15 @@ import {
   ArrowRight,
   CalendarCheck2,
   CheckCircle2,
+  Clock,
   DollarSign,
   Edit3,
   Home,
   MapPin,
+  PauseCircle,
+  PlayCircle,
   Plus,
+  Send,
 } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '@/src/app/AuthContext';
@@ -20,6 +24,8 @@ import {
   Card,
   Container,
   EmptyState,
+  FacilityEditorModal,
+  FacilityStatusBadge,
   Input,
   Modal,
   OwnerLocationEditor,
@@ -28,15 +34,23 @@ import {
 } from '@/src/components';
 import { OWNER_ROUTES } from '@/src/constants/routes';
 import { DEMO_HOST_BOOKINGS, DEMO_OWNER_LISTINGS } from '@/src/data/hostDemoData';
+import { formatCurrency as formatCurrencyStrict } from '@/src/pages/driver/utils/parkingFilters';
+
+const formatCurrency = (amount: number, currency?: string): string =>
+  formatCurrencyStrict(amount, currency === 'USD' ? 'USD' : 'INR');
 import { DEMO_PRIMARY_ACCOUNT_ID } from '@/src/services/authService';
 import {
-  createParkingListing,
-  createParkingProperty,
-  getOwnerProperties,
-  updateParkingProperty,
+  bookingService,
+  getAuthorizedFacilityPortfolio,
+  getHostEarningsLedger,
+  pauseListing,
+  resumeApprovedListing,
+  submitListingForApproval,
+  type AuthorizedFacilityBundle,
+  type BookingRecord,
+  type HostEarningsLedgerSummary,
 } from '@/src/services';
 import type { OwnerParkingListing } from '@/src/types/account';
-import type { ParkingPropertyRow } from '@/src/types/database';
 import { cn } from '@/src/utils/cn';
 
 type OwnerDashboardTab = 'listings' | 'bookings' | 'earnings';
@@ -77,11 +91,18 @@ export function OwnerDashboard({
   const [activeTab, setActiveTab] =
     useState<OwnerDashboardTab>(resolvedInitialTab);
   const [isRoleModalOpen, setIsRoleModalOpen] = useState(false);
-  const [isAddSpaceModalOpen, setIsAddSpaceModalOpen] = useState(
-    openAddModalOnMount
-  );
-  const [editingProperty, setEditingProperty] =
-    useState<ParkingPropertyRow | null>(null);
+
+  // Live mode facility modal state
+  const [isLiveEditorOpen, setIsLiveEditorOpen] = useState(false);
+  const [editingBundle, setEditingBundle] =
+    useState<AuthorizedFacilityBundle | null>(null);
+  const [confirmPauseBundle, setConfirmPauseBundle] =
+    useState<AuthorizedFacilityBundle | null>(null);
+  const [isMutatingStatus, setIsMutatingStatus] = useState(false);
+
+  // Demo mode modal state
+  const [isDemoModalOpen, setIsDemoModalOpen] = useState(false);
+  const [editingDemoId, setEditingDemoId] = useState<string | null>(null);
 
   useEffect(() => {
     if (propInitialTab) {
@@ -96,23 +117,32 @@ export function OwnerDashboard({
   }, [propInitialTab, queryTab]);
 
   useEffect(() => {
-    if (openAddModalOnMount) {
-      setIsAddSpaceModalOpen(true);
+    if (!openAddModalOnMount) return;
+    if (isLiveBackend && authUser) {
+      setEditingBundle(null);
+      setIsLiveEditorOpen(true);
+    } else {
+      setIsDemoModalOpen(true);
     }
-  }, [openAddModalOnMount]);
-  const [editingDemoId, setEditingDemoId] = useState<string | null>(null);
+  }, [authUser, isLiveBackend, openAddModalOnMount]);
 
-  const [liveProperties, setLiveProperties] = useState<
-    readonly ParkingPropertyRow[]
+  // Live Supabase data
+  const [liveBundles, setLiveBundles] = useState<
+    readonly AuthorizedFacilityBundle[]
   >([]);
+  const [liveBookings, setLiveBookings] = useState<readonly BookingRecord[]>(
+    []
+  );
+  const [liveLedger, setLiveLedger] =
+    useState<HostEarningsLedgerSummary | null>(null);
   const [liveLoadError, setLiveLoadError] = useState<string | null>(null);
   const [isLoadingLive, setIsLoadingLive] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState<{
     variant: 'success' | 'error';
     message: string;
   } | null>(null);
 
+  // Demo mode local state
   const [listings, setListings] = useState<OwnerListingWithCoordinates[]>(() =>
     DEMO_OWNER_LISTINGS.filter(
       (item) => item.ownerAccountId === account?.accountId
@@ -126,29 +156,56 @@ export function OwnerDashboard({
   const [locationDraft, setLocationDraft] =
     useState<ConfirmedOwnerLocationValue | null>(null);
 
-  const loadOwnerLiveProperties = useCallback(async () => {
+  const loadOwnerLiveData = useCallback(async () => {
     if (!isLiveBackend || !authUser) {
-      setLiveProperties([]);
+      setLiveBundles([]);
+      setLiveBookings([]);
+      setLiveLedger(null);
       setLiveLoadError(null);
       return;
     }
+
     setIsLoadingLive(true);
     setLiveLoadError(null);
-    const res = await getOwnerProperties(authUser.id);
+
+    const portfolioRes = await getAuthorizedFacilityPortfolio({
+      userId: authUser.id,
+      scope: 'individual_owner',
+    });
+
+    if (!portfolioRes.ok) {
+      setIsLoadingLive(false);
+      setLiveBundles([]);
+      setLiveBookings([]);
+      setLiveLedger(null);
+      setLiveLoadError(portfolioRes.error.message);
+      return;
+    }
+
+    setLiveBundles(portfolioRes.data);
+    const listingIds = portfolioRes.data.map((b) => b.listing.id);
+
+    const [bookingsRes, ledgerRes] = await Promise.all([
+      bookingService.fetchHostBookingsForListings(listingIds),
+      getHostEarningsLedger(listingIds, authUser.id),
+    ]);
+
     setIsLoadingLive(false);
-    if (res.ok) {
-      setLiveProperties(
-        res.data.filter((prop) => prop.business_profile_id === null)
-      );
+
+    if (bookingsRes.ok) {
+      setLiveBookings(bookingsRes.data);
     } else {
-      setLiveProperties([]);
-      setLiveLoadError(res.error.message);
+      setLiveLoadError(bookingsRes.error.message);
+    }
+
+    if (ledgerRes.ok) {
+      setLiveLedger(ledgerRes.data);
     }
   }, [authUser, isLiveBackend]);
 
   useEffect(() => {
-    void loadOwnerLiveProperties();
-  }, [loadOwnerLiveProperties]);
+    void loadOwnerLiveData();
+  }, [loadOwnerLiveData]);
 
   const ownerListings = useMemo(
     () =>
@@ -156,25 +213,27 @@ export function OwnerDashboard({
     [listings, account?.accountId]
   );
 
-  const ownerBookings = useMemo(() => {
-    const targetAccountId = isLiveBackend
-      ? DEMO_PRIMARY_ACCOUNT_ID
-      : account?.accountId;
+  const demoOwnerBookings = useMemo(() => {
+    const targetAccountId = account?.accountId ?? DEMO_PRIMARY_ACCOUNT_ID;
     return DEMO_HOST_BOOKINGS.filter(
       (item) =>
         item.accountId === targetAccountId &&
         item.roleScope === 'individual-owner'
     );
-  }, [account?.accountId, isLiveBackend]);
+  }, [account?.accountId]);
 
-  const estimatedMonthlyTotal = useMemo(() => {
-    if (isLiveBackend) {
-      return DEMO_OWNER_LISTINGS.filter(
-        (item) => item.ownerAccountId === DEMO_PRIMARY_ACCOUNT_ID
-      ).reduce((sum, item) => sum + item.monthlyEstimate, 0);
+  const estimatedMonthlyTotal = useMemo(
+    () => ownerListings.reduce((sum, item) => sum + item.monthlyEstimate, 0),
+    [ownerListings]
+  );
+
+  const bundleTitleByListingId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const bundle of liveBundles) {
+      map.set(bundle.listing.id, bundle.listing.title);
     }
-    return ownerListings.reduce((sum, item) => sum + item.monthlyEstimate, 0);
-  }, [isLiveBackend, ownerListings]);
+    return map;
+  }, [liveBundles]);
 
   const handleTabChange = (tab: OwnerDashboardTab) => {
     setActiveTab(tab);
@@ -189,46 +248,22 @@ export function OwnerDashboard({
   );
 
   const openCreateModal = () => {
-    setEditingProperty(null);
+    setSaveFeedback(null);
+    if (isLiveBackend && authUser) {
+      setEditingBundle(null);
+      setIsLiveEditorOpen(true);
+      return;
+    }
+
     setEditingDemoId(null);
     setNewTitle('');
     setNewRate('3.50');
     setNewCoverage('covered');
     setLocationDraft(null);
-    setSaveFeedback(null);
-    setIsAddSpaceModalOpen(true);
-  };
-
-  const openEditLiveProperty = (prop: ParkingPropertyRow) => {
-    setEditingProperty(prop);
-    setEditingDemoId(null);
-    setNewTitle(prop.property_name);
-    setLocationDraft({
-      address: {
-        country: prop.country,
-        state: prop.state,
-        city: prop.city,
-        locality: prop.locality,
-        streetAddress: prop.street_address,
-        buildingName: prop.building_name ?? '',
-        landmark: prop.landmark ?? '',
-        pincode: prop.pincode,
-        entranceDescription: prop.parking_entrance_description ?? '',
-      },
-      coordinates:
-        typeof prop.latitude === 'number' && typeof prop.longitude === 'number'
-          ? { latitude: prop.latitude, longitude: prop.longitude }
-          : null,
-      accuracyMeters: prop.location_accuracy_meters,
-      locationSource: prop.location_source,
-      locationConfirmed: prop.location_confirmed,
-    });
-    setSaveFeedback(null);
-    setIsAddSpaceModalOpen(true);
+    setIsDemoModalOpen(true);
   };
 
   const openEditDemoListing = (listing: OwnerListingWithCoordinates) => {
-    setEditingProperty(null);
     setEditingDemoId(listing.id);
     setNewTitle(listing.title);
     setNewRate(String(listing.hourlyRate));
@@ -254,112 +289,21 @@ export function OwnerDashboard({
       locationConfirmed: listing.locationConfirmed ?? false,
     });
     setSaveFeedback(null);
-    setIsAddSpaceModalOpen(true);
+    setIsDemoModalOpen(true);
   };
 
-  const handleSaveListing = async () => {
+  const handleSaveDemoListing = () => {
     setSaveFeedback(null);
     if (!account || !newTitle.trim() || !locationDraft) return;
     if (!locationDraft.locationConfirmed) {
       setSaveFeedback({
         variant: 'error',
-        message: 'Confirm the parking entrance location before submitting.',
+        message: 'Confirm the parking entrance location before saving.',
       });
       return;
     }
 
-    const { address, coordinates, accuracyMeters, locationSource } =
-      locationDraft;
-
-    // Live Supabase persistence when authenticated
-    if (isLiveBackend && authUser) {
-      setIsSaving(true);
-      if (editingProperty) {
-        const res = await updateParkingProperty(editingProperty.id, {
-          property_name: newTitle.trim(),
-          country: address.country.trim(),
-          state: address.state.trim(),
-          city: address.city.trim(),
-          locality: address.locality.trim(),
-          street_address: (address.streetAddress ?? '').trim(),
-          landmark: address.landmark?.trim() || null,
-          pincode: (address.pincode ?? '').trim(),
-          parking_entrance_description:
-            address.entranceDescription?.trim() || null,
-          latitude: coordinates ? coordinates.latitude : null,
-          longitude: coordinates ? coordinates.longitude : null,
-          location_accuracy_meters: accuracyMeters,
-          location_source: locationSource,
-          location_confirmed: true,
-        });
-        setIsSaving(false);
-        if (!res.ok) {
-          setSaveFeedback({ variant: 'error', message: res.error.message });
-          return;
-        }
-        setSaveFeedback({
-          variant: 'success',
-          message: 'Parking property location updated in Supabase.',
-        });
-      } else {
-        const propRes = await createParkingProperty({
-          owner_user_id: authUser.id,
-          property_name: newTitle.trim(),
-          property_type: 'private_driveway',
-          country: address.country.trim(),
-          state: address.state.trim(),
-          city: address.city.trim(),
-          locality: address.locality.trim(),
-          street_address: (address.streetAddress ?? '').trim(),
-          landmark: address.landmark?.trim() || null,
-          pincode: (address.pincode ?? '').trim(),
-          parking_entrance_description:
-            address.entranceDescription?.trim() || null,
-          latitude: coordinates ? coordinates.latitude : null,
-          longitude: coordinates ? coordinates.longitude : null,
-          location_accuracy_meters: accuracyMeters,
-          location_source: locationSource,
-          location_confirmed: true,
-        });
-
-        if (!propRes.ok) {
-          setIsSaving(false);
-          setSaveFeedback({ variant: 'error', message: propRes.error.message });
-          return;
-        }
-
-        const listingRes = await createParkingListing({
-          property_id: propRes.data.id,
-          owner_user_id: authUser.id,
-          title: newTitle.trim(),
-          parking_category: 'private_bay',
-          covered: newCoverage === 'covered',
-          total_capacity: 1,
-          status: 'active',
-        });
-
-        setIsSaving(false);
-        if (!listingRes.ok) {
-          setSaveFeedback({
-            variant: 'error',
-            message: `Property saved, but listing creation failed: ${listingRes.error.message}`,
-          });
-          await loadOwnerLiveProperties();
-          return;
-        }
-        setSaveFeedback({
-          variant: 'success',
-          message:
-            'Confirmed parking location and listing saved to Supabase.',
-        });
-      }
-
-      await loadOwnerLiveProperties();
-      setIsAddSpaceModalOpen(false);
-      return;
-    }
-
-    // Demo Mode fallback
+    const { address, coordinates } = locationDraft;
     const hourly = Math.max(1, Number(newRate) || 3);
     const updatedItem: OwnerListingWithCoordinates = {
       id: editingDemoId ?? `own-list-${Date.now()}`,
@@ -390,8 +334,69 @@ export function OwnerDashboard({
         ? prev.map((item) => (item.id === editingDemoId ? updatedItem : item))
         : [updatedItem, ...prev]
     );
-    setIsAddSpaceModalOpen(false);
+    setIsDemoModalOpen(false);
   };
+
+  const handleSubmitForApproval = async (bundle: AuthorizedFacilityBundle) => {
+    setSaveFeedback(null);
+    setIsMutatingStatus(true);
+    const res = await submitListingForApproval(bundle.listing.id);
+    setIsMutatingStatus(false);
+
+    if (!res.ok) {
+      setSaveFeedback({ variant: 'error', message: res.error.message });
+      return;
+    }
+    setSaveFeedback({
+      variant: 'success',
+      message: `"${bundle.listing.title}" submitted for Admin approval.`,
+    });
+    await loadOwnerLiveData();
+  };
+
+  const handleConfirmPause = async () => {
+    if (!confirmPauseBundle) return;
+    setIsMutatingStatus(true);
+    const res = await pauseListing(confirmPauseBundle.listing.id);
+    setIsMutatingStatus(false);
+
+    if (!res.ok) {
+      setSaveFeedback({ variant: 'error', message: res.error.message });
+      setConfirmPauseBundle(null);
+      return;
+    }
+
+    setSaveFeedback({
+      variant: 'success',
+      message: `"${confirmPauseBundle.listing.title}" has been paused from public discovery.`,
+    });
+    setConfirmPauseBundle(null);
+    await loadOwnerLiveData();
+  };
+
+  const handleResumeListing = async (bundle: AuthorizedFacilityBundle) => {
+    setSaveFeedback(null);
+    setIsMutatingStatus(true);
+    const res = await resumeApprovedListing(bundle.listing);
+    setIsMutatingStatus(false);
+
+    if (!res.ok) {
+      setSaveFeedback({ variant: 'error', message: res.error.message });
+      return;
+    }
+    setSaveFeedback({
+      variant: 'success',
+      message: `"${bundle.listing.title}" is now live again.`,
+    });
+    await loadOwnerLiveData();
+  };
+
+  const activeLiveCount = liveBundles.filter(
+    (b) => b.listing.status === 'active'
+  ).length;
+  const pendingApprovalCount = liveBundles.filter(
+    (b) => b.listing.status === 'pending_approval'
+  ).length;
 
   return (
     <Container maxWidth="xl" className="space-y-6 py-6 sm:py-8">
@@ -425,6 +430,13 @@ export function OwnerDashboard({
           <Button
             variant="outline"
             size="sm"
+            onClick={() => navigate(OWNER_ROUTES.PRICING)}
+          >
+            Pricing &amp; Availability
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
             onClick={() => navigate(OWNER_ROUTES.EARNINGS)}
           >
             Earnings Ledger
@@ -448,23 +460,22 @@ export function OwnerDashboard({
         </div>
       </div>
 
-      <Alert variant="info" title="Account-Scoped Location & Privacy">
+      <Alert variant="info" title="Account-Scoped Location & Approval Governance">
         {isLiveBackend
-          ? 'New and edited properties require explicit parking entrance confirmation and save securely to Supabase under your owner account. Exact street numbers stay private from public discovery.'
+          ? 'New spaces save as Draft or Pending Admin Approval until verified by SPOTZA operations. Approved spaces can be paused or resumed anytime; sensitive location or capacity edits require re-approval.'
           : `Demo Mode active for ${account?.accountId}. Entrance pin selection works interactively locally; connect Supabase to persist real owner properties.`}
       </Alert>
 
       {isLiveBackend && liveLoadError && (
-        <Alert variant="warning" title="Supabase Property Query Unavailable">
-          {liveLoadError} Database tables may not be migrated yet; preview tabs
-          remain functional.
+        <Alert variant="warning" title="Supabase Facility Query Warning">
+          {liveLoadError}
         </Alert>
       )}
 
       {saveFeedback && (
         <Alert
           variant={saveFeedback.variant}
-          title={saveFeedback.variant === 'success' ? 'Saved' : 'Action Required'}
+          title={saveFeedback.variant === 'success' ? 'Updated' : 'Action Required'}
         >
           {saveFeedback.message}
         </Alert>
@@ -474,45 +485,56 @@ export function OwnerDashboard({
         <Card padding="md">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-[var(--spotza-text-secondary)]">
-              Listed Parking Spaces
+              My Parking Facilities
             </span>
             <Home className="h-4 w-4 text-[var(--spotza-emerald)]" />
           </div>
           <p className="mt-2 text-2xl font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
-            {isLiveBackend ? liveProperties.length : ownerListings.length}
+            {isLiveBackend ? liveBundles.length : ownerListings.length}
           </p>
           <p className="mt-0.5 text-xs text-[var(--spotza-text-secondary)]">
-            {isLiveBackend ? 'Saved in Supabase' : `Scoped to ${account?.accountId}`}
+            {isLiveBackend
+              ? `${activeLiveCount} live · ${pendingApprovalCount} pending review`
+              : `Scoped to ${account?.accountId}`}
           </p>
         </Card>
 
         <Card padding="md">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-[var(--spotza-text-secondary)]">
-              Owner Demo Bookings
+              {isLiveBackend ? 'Facility Bookings' : 'Owner Demo Bookings'}
             </span>
             <CalendarCheck2 className="h-4 w-4 text-[var(--spotza-emerald)]" />
           </div>
           <p className="mt-2 text-2xl font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
-            {ownerBookings.length}
+            {isLiveBackend ? liveBookings.length : demoOwnerBookings.length}
           </p>
           <p className="mt-0.5 text-xs text-[var(--spotza-text-secondary)]">
-            Active, upcoming &amp; completed demos
+            {isLiveBackend
+              ? 'Total facility reservations'
+              : 'Active, upcoming & completed demos'}
           </p>
         </Card>
 
         <Card padding="md">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-[var(--spotza-text-secondary)]">
-              Estimated Monthly Preview
+              {isLiveBackend ? 'Net Owner Earnings' : 'Estimated Monthly Preview'}
             </span>
             <DollarSign className="h-4 w-4 text-[var(--spotza-emerald)]" />
           </div>
           <p className="mt-2 text-2xl font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
-            ${estimatedMonthlyTotal.toFixed(2)}
+            {isLiveBackend
+              ? formatCurrency(
+                  liveLedger?.netOwnerEarnings ?? 0,
+                  liveLedger?.currency ?? 'INR'
+                )
+              : `$${estimatedMonthlyTotal.toFixed(2)}`}
           </p>
           <p className="mt-0.5 text-xs text-[var(--spotza-text-secondary)]">
-            Demo estimate only
+            {isLiveBackend
+              ? `Available for payout: ${formatCurrency(liveLedger?.availableBalance ?? 0, liveLedger?.currency ?? 'INR')}`
+              : 'Demo estimate only'}
           </p>
         </Card>
       </div>
@@ -527,11 +549,14 @@ export function OwnerDashboard({
             {
               id: 'listings',
               label: isLiveBackend
-                ? `Saved Properties (${liveProperties.length})`
+                ? `My Facilities (${liveBundles.length})`
                 : `Listings (${ownerListings.length})`,
             },
-            { id: 'bookings', label: `Bookings (${ownerBookings.length})` },
-            { id: 'earnings', label: 'Earnings Preview' },
+            {
+              id: 'bookings',
+              label: `Bookings (${isLiveBackend ? liveBookings.length : demoOwnerBookings.length})`,
+            },
+            { id: 'earnings', label: 'Earnings Overview' },
           ] as const
         ).map((tab) => (
           <button
@@ -553,23 +578,20 @@ export function OwnerDashboard({
       </div>
 
       {activeTab === 'listings' && (
-        <section
-          aria-label="Owner parking listings"
-          className="space-y-6"
-        >
-          {isLiveBackend && (
+        <section aria-label="Owner parking listings" className="space-y-6">
+          {isLiveBackend ? (
             <div className="grid gap-4 md:grid-cols-2">
               {isLoadingLive ? (
                 <Card padding="md">
                   <p className="text-sm text-[var(--spotza-text-secondary)]">
-                    Loading your saved Supabase parking properties...
+                    Loading your parking facilities from Supabase...
                   </p>
                 </Card>
-              ) : liveProperties.length === 0 ? (
+              ) : liveBundles.length === 0 ? (
                 <div className="md:col-span-2">
                   <EmptyState
-                    title="No Supabase parking properties saved yet"
-                    description="Click Add Parking Space to enter an address, confirm the entrance pin, and save to PostgreSQL."
+                    title="No parking facilities created yet"
+                    description="Click Add Parking Space to configure your property, entrance pin, amenities, photos, and starting hourly rate."
                     action={
                       <Button variant="primary" size="sm" onClick={openCreateModal}>
                         Add Parking Space
@@ -578,56 +600,156 @@ export function OwnerDashboard({
                   />
                 </div>
               ) : (
-                liveProperties.map((prop) => (
-                  <Card
-                    key={prop.id}
-                    header={
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <h2 className="text-base font-bold text-[var(--spotza-deep-forest)]">
-                            {prop.property_name}
-                          </h2>
-                          <p className="mt-0.5 flex items-center gap-1 text-xs text-[var(--spotza-text-secondary)]">
-                            <MapPin className="h-3.5 w-3.5 text-[var(--spotza-emerald)]" />
-                            {prop.locality}, {prop.city} {prop.pincode}
-                          </p>
+                liveBundles.map((bundle) => {
+                  const { listing, property, activePricing, facilities, images } =
+                    bundle;
+                  const hourly = activePricing.find(
+                    (p) => p.pricing_unit === 'hourly'
+                  );
+
+                  return (
+                    <Card
+                      key={listing.id}
+                      header={
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <h2 className="text-base font-bold text-[var(--spotza-deep-forest)]">
+                              {listing.title}
+                            </h2>
+                            <p className="mt-0.5 flex items-center gap-1 text-xs text-[var(--spotza-text-secondary)]">
+                              <MapPin className="h-3.5 w-3.5 text-[var(--spotza-emerald)]" />
+                              {property.locality}, {property.city} {property.pincode}
+                            </p>
+                          </div>
+                          <FacilityStatusBadge status={listing.status} />
                         </div>
-                        <Badge
-                          variant={prop.location_confirmed ? 'success' : 'warning'}
-                        >
-                          {prop.location_confirmed ? 'Pin Confirmed' : 'Unconfirmed'}
-                        </Badge>
+                      }
+                    >
+                      <div className="space-y-3 text-xs text-[var(--spotza-text-secondary)]">
+                        {listing.status === 'rejected' &&
+                          listing.rejected_reason && (
+                            <Alert variant="error" title="Admin Review Note">
+                              {listing.rejected_reason}
+                            </Alert>
+                          )}
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge variant="default" showIcon={false}>
+                            {listing.total_capacity}{' '}
+                            {listing.total_capacity === 1 ? 'Bay' : 'Bays'}
+                          </Badge>
+                          <Badge variant="default" showIcon={false}>
+                            {listing.covered ? 'Covered' : 'Uncovered'}
+                          </Badge>
+                          {listing.self_parking_available && (
+                            <Badge variant="default" showIcon={false}>
+                              Self-Parking
+                            </Badge>
+                          )}
+                          {listing.valet_available && (
+                            <Badge variant="info" showIcon={false}>
+                              Valet
+                            </Badge>
+                          )}
+                          {hourly && (
+                            <Badge variant="success" showIcon={false}>
+                              {formatCurrency(Number(hourly.amount), hourly.currency)}/hr
+                            </Badge>
+                          )}
+                        </div>
+
+                        <p>
+                          Vehicles:{' '}
+                          <span className="font-semibold text-[var(--spotza-deep-forest)]">
+                            {(listing.supported_vehicle_categories ?? ['car']).join(
+                              ', '
+                            )}
+                          </span>{' '}
+                          · {facilities.length} amenities · {images.length} photos
+                        </p>
+
+                        {property.parking_entrance_description && (
+                          <p>Entrance: {property.parking_entrance_description}</p>
+                        )}
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--spotza-border-subtle)] pt-3">
+                          <div className="flex flex-wrap gap-2">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              leftIcon={<Edit3 className="h-3.5 w-3.5" />}
+                              onClick={() => {
+                                setEditingBundle(bundle);
+                                setIsLiveEditorOpen(true);
+                              }}
+                            >
+                              Edit Facility
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              leftIcon={<Clock className="h-3.5 w-3.5" />}
+                              onClick={() => navigate(OWNER_ROUTES.PRICING)}
+                            >
+                              Pricing &amp; Hours
+                            </Button>
+                          </div>
+
+                          <div className="flex flex-wrap gap-2">
+                            {(listing.status === 'draft' ||
+                              listing.status === 'rejected') && (
+                              <Button
+                                variant="primary"
+                                size="sm"
+                                isLoading={isMutatingStatus}
+                                leftIcon={<Send className="h-3.5 w-3.5" />}
+                                onClick={() =>
+                                  void handleSubmitForApproval(bundle)
+                                }
+                              >
+                                Submit for Approval
+                              </Button>
+                            )}
+
+                            {listing.status === 'active' && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                isLoading={isMutatingStatus}
+                                leftIcon={
+                                  <PauseCircle className="h-3.5 w-3.5" />
+                                }
+                                onClick={() => setConfirmPauseBundle(bundle)}
+                              >
+                                Pause
+                              </Button>
+                            )}
+
+                            {listing.status === 'paused' &&
+                              listing.approved_at && (
+                                <Button
+                                  variant="primary"
+                                  size="sm"
+                                  isLoading={isMutatingStatus}
+                                  leftIcon={
+                                    <PlayCircle className="h-3.5 w-3.5" />
+                                  }
+                                  onClick={() =>
+                                    void handleResumeListing(bundle)
+                                  }
+                                >
+                                  Resume
+                                </Button>
+                              )}
+                          </div>
+                        </div>
                       </div>
-                    }
-                  >
-                    <div className="space-y-3 text-xs text-[var(--spotza-text-secondary)]">
-                      {prop.parking_entrance_description && (
-                        <p>Entrance: {prop.parking_entrance_description}</p>
-                      )}
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-mono tabular-nums">
-                          {typeof prop.latitude === 'number' &&
-                          typeof prop.longitude === 'number'
-                            ? `${prop.latitude.toFixed(5)}, ${prop.longitude.toFixed(5)} (${prop.location_source})`
-                            : 'Address only'}
-                        </span>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          leftIcon={<Edit3 className="h-3.5 w-3.5" />}
-                          onClick={() => openEditLiveProperty(prop)}
-                        >
-                          Edit Location
-                        </Button>
-                      </div>
-                    </div>
-                  </Card>
-                ))
+                    </Card>
+                  );
+                })
               )}
             </div>
-          )}
-
-          {!isLiveBackend && (
+          ) : (
             <div className="grid gap-4 md:grid-cols-2">
               {ownerListings.length === 0 ? (
                 <div className="md:col-span-2">
@@ -695,40 +817,105 @@ export function OwnerDashboard({
       )}
 
       {activeTab === 'bookings' && (
-        <section aria-label="Owner booking records" className="grid gap-4 md:grid-cols-2">
-          {ownerBookings.map((booking) => (
-            <Card
-              key={booking.id}
-              header={
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-base font-bold text-[var(--spotza-deep-forest)]">
-                    {booking.spaceName}
-                  </h2>
-                  <Badge
-                    variant={
-                      booking.status === 'active'
-                        ? 'success'
-                        : booking.status === 'upcoming'
-                          ? 'info'
-                          : 'default'
-                    }
-                  >
-                    {booking.statusLabel}
-                  </Badge>
-                </div>
-              }
-            >
-              <div className="flex items-center justify-between text-xs text-[var(--spotza-text-secondary)]">
-                <span>
-                  {booking.dateLabel} · {booking.timeRangeLabel} (
-                  {booking.vehicleCategoryLabel})
-                </span>
-                <span className="text-sm font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
-                  Est. ${booking.estimatedPayout.toFixed(2)}
-                </span>
+        <section
+          aria-label="Owner booking records"
+          className="grid gap-4 md:grid-cols-2"
+        >
+          {isLiveBackend ? (
+            liveBookings.length === 0 ? (
+              <div className="md:col-span-2">
+                <EmptyState
+                  title="No bookings on your facilities yet"
+                  description="Once drivers reserve your approved parking spaces, bookings will appear here in real time."
+                />
               </div>
-            </Card>
-          ))}
+            ) : (
+              liveBookings.map((booking) => (
+                <Card
+                  key={booking.id}
+                  header={
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <p className="font-mono text-xs text-[var(--spotza-text-secondary)]">
+                          {booking.bookingReference}
+                        </p>
+                        <h2 className="text-base font-bold text-[var(--spotza-deep-forest)]">
+                          {bundleTitleByListingId.get(booking.listingId) ??
+                            'Parking Facility'}
+                        </h2>
+                      </div>
+                      <Badge
+                        variant={
+                          booking.bookingStatus === 'confirmed' ||
+                          booking.bookingStatus === 'active' ||
+                          booking.bookingStatus === 'completed'
+                            ? 'success'
+                            : booking.bookingStatus === 'cancelled' ||
+                                booking.bookingStatus === 'expired'
+                              ? 'error'
+                              : 'warning'
+                        }
+                      >
+                        {booking.bookingStatus}
+                      </Badge>
+                    </div>
+                  }
+                >
+                  <div className="space-y-1.5 text-xs text-[var(--spotza-text-secondary)]">
+                    <p>
+                      {new Date(booking.startDatetime).toLocaleString()} –{' '}
+                      {new Date(booking.endDatetime).toLocaleString()}
+                    </p>
+                    <div className="flex items-center justify-between pt-1">
+                      <span>
+                        Vehicle: {booking.vehicleCategory} · Payment:{' '}
+                        <strong className="text-[var(--spotza-deep-forest)]">
+                          {booking.paymentStatus}
+                        </strong>
+                      </span>
+                      <span className="text-sm font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
+                        {formatCurrency(booking.totalAmount, booking.currency)}
+                      </span>
+                    </div>
+                  </div>
+                </Card>
+              ))
+            )
+          ) : (
+            demoOwnerBookings.map((booking) => (
+              <Card
+                key={booking.id}
+                header={
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-base font-bold text-[var(--spotza-deep-forest)]">
+                      {booking.spaceName}
+                    </h2>
+                    <Badge
+                      variant={
+                        booking.status === 'active'
+                          ? 'success'
+                          : booking.status === 'upcoming'
+                            ? 'info'
+                            : 'default'
+                      }
+                    >
+                      {booking.statusLabel}
+                    </Badge>
+                  </div>
+                }
+              >
+                <div className="flex items-center justify-between text-xs text-[var(--spotza-text-secondary)]">
+                  <span>
+                    {booking.dateLabel} · {booking.timeRangeLabel} (
+                    {booking.vehicleCategoryLabel})
+                  </span>
+                  <span className="text-sm font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
+                    Est. ${booking.estimatedPayout.toFixed(2)}
+                  </span>
+                </div>
+              </Card>
+            ))
+          )}
         </section>
       )}
 
@@ -737,40 +924,139 @@ export function OwnerDashboard({
           header={
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-bold text-[var(--spotza-deep-forest)]">
-                Owner Earnings Preview (Sample Data)
+                {isLiveBackend
+                  ? 'Owner Earnings Summary'
+                  : 'Owner Earnings Preview (Sample Data)'}
               </h2>
               <Button
                 variant="primary"
                 size="sm"
                 onClick={() => navigate(OWNER_ROUTES.EARNINGS)}
               >
-                Open Full Earnings Page
+                Open Full Earnings Ledger
               </Button>
             </div>
           }
         >
-          <div className="space-y-2 text-sm text-[var(--spotza-text-secondary)]">
-            <p>
-              Sample monthly demo benchmark across owner spaces:{' '}
-              <strong className="text-[var(--spotza-deep-forest)]">
-                ${estimatedMonthlyTotal.toFixed(2)}
-              </strong>{' '}
-              (placeholder preview)
-            </p>
-            <p className="text-xs">{ownerProfile?.payoutSchedulePlaceholder}</p>
-          </div>
+          {isLiveBackend ? (
+            <div className="grid gap-4 sm:grid-cols-4 text-sm">
+              <div>
+                <p className="text-xs text-[var(--spotza-text-secondary)]">
+                  Gross Bookings Revenue
+                </p>
+                <p className="mt-1 text-lg font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
+                  {formatCurrency(
+                    liveLedger?.grossRevenue ?? 0,
+                    liveLedger?.currency ?? 'INR'
+                  )}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-[var(--spotza-text-secondary)]">
+                  Platform Commission Deducted
+                </p>
+                <p className="mt-1 text-lg font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
+                  {formatCurrency(
+                    liveLedger?.ownerCommissionTotal ?? 0,
+                    liveLedger?.currency ?? 'INR'
+                  )}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-[var(--spotza-text-secondary)]">
+                  Net Owner Earnings
+                </p>
+                <p className="mt-1 text-lg font-extrabold tabular-nums text-[var(--spotza-emerald)]">
+                  {formatCurrency(
+                    liveLedger?.netOwnerEarnings ?? 0,
+                    liveLedger?.currency ?? 'INR'
+                  )}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-[var(--spotza-text-secondary)]">
+                  Available Payout Balance
+                </p>
+                <p className="mt-1 text-lg font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
+                  {formatCurrency(
+                    liveLedger?.availableBalance ?? 0,
+                    liveLedger?.currency ?? 'INR'
+                  )}
+                </p>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-2 text-sm text-[var(--spotza-text-secondary)]">
+              <p>
+                Sample monthly demo benchmark across owner spaces:{' '}
+                <strong className="text-[var(--spotza-deep-forest)]">
+                  ${estimatedMonthlyTotal.toFixed(2)}
+                </strong>{' '}
+                (placeholder preview)
+              </p>
+              <p className="text-xs">{ownerProfile?.payoutSchedulePlaceholder}</p>
+            </div>
+          )}
         </Card>
       )}
 
+      {isLiveBackend && authUser && (
+        <FacilityEditorModal
+          isOpen={isLiveEditorOpen}
+          onClose={() => setIsLiveEditorOpen(false)}
+          scope="individual_owner"
+          userId={authUser.id}
+          editingBundle={editingBundle}
+          onSaved={(message) => {
+            setSaveFeedback({ variant: 'success', message });
+            void loadOwnerLiveData();
+          }}
+        />
+      )}
+
       <Modal
-        isOpen={isAddSpaceModalOpen}
-        onClose={() => setIsAddSpaceModalOpen(false)}
+        isOpen={Boolean(confirmPauseBundle)}
+        onClose={() => setConfirmPauseBundle(null)}
+        title="Pause Live Parking Facility?"
+        description={
+          confirmPauseBundle
+            ? `Pausing "${confirmPauseBundle.listing.title}" hides it from new driver discovery while keeping existing confirmed bookings intact.`
+            : undefined
+        }
+        footer={
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setConfirmPauseBundle(null)}
+            >
+              Keep Live
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              isLoading={isMutatingStatus}
+              onClick={() => void handleConfirmPause()}
+            >
+              Pause Facility
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-[var(--spotza-text-secondary)]">
+          Because this facility was previously approved, you can resume it back to
+          live status at any time without waiting for re-approval unless you
+          modify sensitive fields.
+        </p>
+      </Modal>
+
+      <Modal
+        isOpen={isDemoModalOpen}
+        onClose={() => setIsDemoModalOpen(false)}
         title={
-          editingProperty || editingDemoId
-            ? 'Edit Parking Space Location'
-            : isLiveBackend
-              ? 'Add Parking Space & Entrance Pin'
-              : 'Add Demo Owner Parking Space'
+          editingDemoId
+            ? 'Edit Demo Parking Space Location'
+            : 'Add Demo Owner Parking Space'
         }
         description={`Associated with account ${account?.accountId ?? ''}`}
         size="lg"
@@ -779,22 +1065,17 @@ export function OwnerDashboard({
             <Button
               variant="outline"
               size="sm"
-              onClick={() => setIsAddSpaceModalOpen(false)}
+              onClick={() => setIsDemoModalOpen(false)}
             >
               Cancel
             </Button>
             <Button
               variant="primary"
               size="sm"
-              isLoading={isSaving}
               disabled={!newTitle.trim() || !locationDraft?.locationConfirmed}
-              onClick={() => void handleSaveListing()}
+              onClick={handleSaveDemoListing}
             >
-              {editingProperty || editingDemoId
-                ? 'Save Updated Location'
-                : isLiveBackend
-                  ? 'Save Parking Space'
-                  : 'Save Demo Space'}
+              {editingDemoId ? 'Save Updated Location' : 'Save Demo Space'}
             </Button>
           </>
         }
@@ -828,46 +1109,17 @@ export function OwnerDashboard({
             />
           </div>
 
-          {!editingProperty && (
-            <Input
-              label="Hourly Rate Preview ($)"
-              type="number"
-              value={newRate}
-              onChange={(e) => setNewRate(e.target.value)}
-            />
-          )}
+          <Input
+            label="Hourly Rate Preview ($)"
+            type="number"
+            value={newRate}
+            onChange={(e) => setNewRate(e.target.value)}
+          />
 
           <OwnerLocationEditor
-            key={editingProperty?.id ?? editingDemoId ?? 'new-owner-space'}
+            key={editingDemoId ?? 'new-demo-owner-space'}
             initialValue={
-              editingProperty
-                ? {
-                    address: {
-                      country: editingProperty.country,
-                      state: editingProperty.state,
-                      city: editingProperty.city,
-                      locality: editingProperty.locality,
-                      streetAddress: editingProperty.street_address,
-                      landmark: editingProperty.landmark ?? '',
-                      pincode: editingProperty.pincode,
-                      entranceDescription:
-                        editingProperty.parking_entrance_description ?? '',
-                    },
-                    coordinates:
-                      typeof editingProperty.latitude === 'number' &&
-                      typeof editingProperty.longitude === 'number'
-                        ? {
-                            latitude: editingProperty.latitude,
-                            longitude: editingProperty.longitude,
-                          }
-                        : null,
-                    accuracyMeters: editingProperty.location_accuracy_meters,
-                    locationSource: editingProperty.location_source,
-                    locationConfirmed: editingProperty.location_confirmed,
-                  }
-                : editingDemoId && locationDraft
-                  ? locationDraft
-                  : undefined
+              editingDemoId && locationDraft ? locationDraft : undefined
             }
             onChange={handleLocationChange}
           />

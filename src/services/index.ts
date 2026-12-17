@@ -19,4 +19,6 @@ export * from './payments/paymentLifecycle';
 export * from './payments/webhookProcessor';
 export * from './commission/commissionService';
 export * from './ev/evChargerService';
+export * from './staff/staffService';
+export * from './complaints/complaintService';
 export * from './locationService';
