@@ -5,21 +5,18 @@ import { useRole } from '@/src/app/RoleContext';
 import { RoleSwitcherModal } from '@/src/app/RoleSwitcherModal';
 import { DashboardSidebarShell } from '@/src/components';
 import { ADMIN_NAV_ITEMS } from '@/src/constants/navigation';
-import {
-  hasAdminPermission,
-  resolveAdminAccessContext,
-} from '@/src/constants/permissions';
+import { hasAdminPermission } from '@/src/constants/permissions';
 import { ADMIN_ROUTES, AUTH_ROUTES } from '@/src/constants/routes';
 
 export function AdminLayout() {
   const navigate = useNavigate();
-  const { authUser, enabledRoles, isLiveBackend, signOut } = useAuth();
+  const { authUser, adminIamAccount, adminIamContext, isLiveBackend, signOut } =
+    useAuth();
   const { resetRoleSessionForFreshLaunch } = useRole();
   const [isRoleModalOpen, setIsRoleModalOpen] = useState(false);
 
-  const adminContext = resolveAdminAccessContext(authUser, enabledRoles);
   const visibleNavItems = ADMIN_NAV_ITEMS.filter((item) =>
-    hasAdminPermission(adminContext, item.requiredPermission)
+    hasAdminPermission(adminIamContext, item.requiredPermission)
   );
 
   const handleSignOut = async () => {
@@ -32,12 +29,22 @@ export function AdminLayout() {
     <>
       <DashboardSidebarShell
         workspaceTitle="Admin Command Centre"
-        roleLabel={adminContext.tierLabel ?? 'Admin'}
-        statusText={isLiveBackend ? 'Supabase Auth Active' : 'Demo Admin'}
+        roleLabel={adminIamContext.tierLabel ?? 'Admin'}
+        statusText={
+          isLiveBackend
+            ? adminIamContext.isPrincipalAdmin
+              ? 'Principal Admin IAM'
+              : 'Verified Admin IAM'
+            : 'Demo Admin'
+        }
         navItems={visibleNavItems}
         homePath={ADMIN_ROUTES.DASHBOARD}
-        userDisplayName={adminContext.tierLabel ?? 'Admin'}
-        userEmail={authUser?.email ?? 'admin@spotza.pilot'}
+        userDisplayName={
+          adminIamAccount?.full_name || adminIamContext.tierLabel || 'Admin'
+        }
+        userEmail={
+          adminIamAccount?.admin_email ?? authUser?.email ?? 'admin@spotza.pilot'
+        }
         webOnly={true}
         onOpenRoleSwitcher={() => setIsRoleModalOpen(true)}
         onSignOut={handleSignOut}

@@ -14,6 +14,7 @@ import {
   assignUserRole,
   getAllFeatureFlags,
   getBusinessProfilesByOwner,
+  getMyAdminIamContext,
   getProfileByUserId,
   getPublicMapProviderSetting,
   getRolesByUserId,
@@ -26,6 +27,12 @@ import {
   type AdminMapProviderSetting,
   type ServiceResult,
 } from '@/src/services';
+import {
+  resolveVerifiedAdminAccessContext,
+  type AdminPermissionAssignment,
+  type VerifiedAdminAccessContext,
+  type VerifiedAdminAccountSummary,
+} from '@/src/constants/permissions';
 import {
   DEMO_PRIMARY_ACCOUNT_ID,
   PLACEHOLDER_BUSINESS_PROFILE,
@@ -114,6 +121,11 @@ export interface AuthContextValue {
   businessProfile: BusinessProfile | null;
   enabledRoles: readonly UserRole[];
   pendingRoleRequests: readonly UserRole[];
+  isInternalAdmin: boolean;
+  adminIamAccount: VerifiedAdminAccountSummary | null;
+  adminPermissionAssignments: readonly AdminPermissionAssignment[];
+  adminAccessBlockedReason: string | null;
+  adminIamContext: VerifiedAdminAccessContext;
   sessionState: AccountSessionState;
   authService: Structure07AuthService;
   refreshAccountData: () => Promise<void>;
@@ -159,19 +171,37 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [pendingRoleRequests, setPendingRoleRequests] = useState<UserRole[]>(
     []
   );
+  const [adminIamAccount, setAdminIamAccount] =
+    useState<VerifiedAdminAccountSummary | null>(null);
+  const [adminPermissionAssignments, setAdminPermissionAssignments] = useState<
+    readonly AdminPermissionAssignment[]
+  >([]);
+  const [adminAccessBlockedReason, setAdminAccessBlockedReason] = useState<
+    string | null
+  >(null);
+  const [isInternalAdmin, setIsInternalAdmin] = useState(false);
 
   const loadLiveAccountContext = useCallback(async (user: User) => {
-    const [profileRes, rolesRes, businessRes, flagsRes, mapSettingRes] =
+    const [profileRes, rolesRes, businessRes, flagsRes, mapSettingRes, iamRes] =
       await Promise.all([
         getProfileByUserId(user.id),
         getRolesByUserId(user.id),
         getBusinessProfilesByOwner(user.id),
         getAllFeatureFlags(),
         getPublicMapProviderSetting(),
+        getMyAdminIamContext(),
       ]);
 
+    const dbRoles = rolesRes.ok
+      ? rolesRes.data.map((row) => mapDbRoleToUiRole(row.role))
+      : [];
+    const hasInternalMarker =
+      user.app_metadata?.spotza_identity_type === 'internal_admin' ||
+      (iamRes.ok && iamRes.data.is_internal_admin) ||
+      dbRoles.includes('admin');
+
     let resolvedProfile = profileRes.ok ? profileRes.data : null;
-    if (profileRes.ok && !resolvedProfile) {
+    if (profileRes.ok && !resolvedProfile && !hasInternalMarker) {
       const metadataName =
         typeof user.user_metadata?.full_name === 'string'
           ? user.user_metadata.full_name
@@ -192,23 +222,53 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     let resolvedRoles: UserRole[] = [];
-    if (rolesRes.ok && rolesRes.data.length > 0) {
-      resolvedRoles = rolesRes.data.map((row) => mapDbRoleToUiRole(row.role));
+    if (hasInternalMarker) {
+      setIsInternalAdmin(true);
+      const hasExternalConflict = dbRoles.some((r) => r !== 'admin');
+      if (hasExternalConflict) {
+        setAdminIamAccount(null);
+        setAdminPermissionAssignments([]);
+        setAdminAccessBlockedReason('IDENTITY_BOUNDARY_CONFLICT');
+        resolvedRoles = [];
+      } else if (iamRes.ok && iamRes.data.is_active && iamRes.data.account) {
+        setAdminIamAccount(iamRes.data.account);
+        setAdminPermissionAssignments(iamRes.data.assignments);
+        setAdminAccessBlockedReason(null);
+        resolvedRoles = ['admin'];
+      } else {
+        setAdminIamAccount(iamRes.ok ? iamRes.data.account : null);
+        setAdminPermissionAssignments([]);
+        setAdminAccessBlockedReason(
+          iamRes.ok
+            ? iamRes.data.blocked_reason ?? 'ADMIN_VERIFICATION_REQUIRED'
+            : 'ADMIN_VERIFICATION_FAILED'
+        );
+        resolvedRoles = [];
+      }
     } else {
-      const baselineRes = await assignUserRole({
-        user_id: user.id,
-        role: 'driver',
-      });
-      resolvedRoles = baselineRes.ok ? ['driver'] : ['driver'];
-    }
+      setIsInternalAdmin(false);
+      setAdminIamAccount(null);
+      setAdminPermissionAssignments([]);
+      setAdminAccessBlockedReason(null);
 
-    if (!resolvedRoles.includes('driver')) {
-      resolvedRoles = ['driver', ...resolvedRoles];
+      if (dbRoles.length > 0) {
+        resolvedRoles = dbRoles;
+      } else {
+        const baselineRes = await assignUserRole({
+          user_id: user.id,
+          role: 'driver',
+        });
+        resolvedRoles = baselineRes.ok ? ['driver'] : ['driver'];
+      }
+
+      if (!resolvedRoles.includes('driver')) {
+        resolvedRoles = ['driver', ...resolvedRoles];
+      }
     }
 
     setLiveProfile(resolvedProfile);
     setEnabledRoles(resolvedRoles);
-    setLiveBusinessProfiles(businessRes.ok ? businessRes.data : []);
+    setLiveBusinessProfiles(hasInternalMarker ? [] : businessRes.ok ? businessRes.data : []);
     if (flagsRes.ok) {
       setFeatureFlags(flagsRes.data);
     }
@@ -305,6 +365,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setAuthUser(null);
         setLiveProfile(null);
         setLiveBusinessProfiles([]);
+        setIsInternalAdmin(false);
+        setAdminIamAccount(null);
+        setAdminPermissionAssignments([]);
+        setAdminAccessBlockedReason(null);
         setEnabledRoles(['driver']);
         setAuthStatus('logged-out');
         return;
@@ -314,7 +378,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setAuthStatus('authenticated');
       void loadLiveAccountContext(session.user).catch(() => {
         if (!mounted) return;
-        setEnabledRoles(['driver']);
+        setEnabledRoles([]);
       });
     });
 
@@ -343,6 +407,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       void signOutSupabaseAuth();
       setAuthUser(null);
       setLiveProfile(null);
+      setIsInternalAdmin(false);
+      setAdminIamAccount(null);
+      setAdminPermissionAssignments([]);
+      setAdminAccessBlockedReason(null);
       setAuthStatus('logged-out');
       return;
     }
@@ -355,6 +423,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setAuthUser(null);
       setLiveProfile(null);
       setLiveBusinessProfiles([]);
+      setIsInternalAdmin(false);
+      setAdminIamAccount(null);
+      setAdminPermissionAssignments([]);
+      setAdminAccessBlockedReason(null);
       setEnabledRoles(['driver']);
       setIsPasswordRecoveryMode(false);
       setAuthStatus('logged-out');
@@ -413,6 +485,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         };
       }
 
+      if (isInternalAdmin) {
+        return {
+          ok: false,
+          source: 'supabase',
+          error: {
+            code: 'PERMISSION_DENIED',
+            message:
+              'Internal Admin identities cannot enable external Driver, Owner, or Partner roles.',
+          },
+        };
+      }
+
       const res = await assignUserRole({
         user_id: authUser.id,
         role: mapUiRoleToDbRole(role) as Exclude<DbUserRole, 'admin'>,
@@ -424,7 +508,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       return res;
     },
-    [authUser, isLiveBackend, loadLiveAccountContext]
+    [authUser, isInternalAdmin, isLiveBackend, loadLiveAccountContext]
   );
 
   const updateFullName = useCallback(
@@ -573,6 +657,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     ]
   );
 
+  const adminIamContext = useMemo<VerifiedAdminAccessContext>(
+    () =>
+      resolveVerifiedAdminAccessContext({
+        authUser,
+        enabledRoles: isAuthenticated ? enabledRoles : [],
+        adminAccount: adminIamAccount,
+        assignments: adminPermissionAssignments,
+        isLiveBackend,
+        blockedReason: adminAccessBlockedReason,
+      }),
+    [
+      adminAccessBlockedReason,
+      adminIamAccount,
+      adminPermissionAssignments,
+      authUser,
+      enabledRoles,
+      isAuthenticated,
+      isLiveBackend,
+    ]
+  );
+
   const authServiceRef = useRef<PlaceholderAuthService | null>(null);
   if (!authServiceRef.current) {
     authServiceRef.current = new PlaceholderAuthService(sessionState);
@@ -598,6 +703,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       businessProfile,
       enabledRoles: isAuthenticated ? enabledRoles : [],
       pendingRoleRequests,
+      isInternalAdmin,
+      adminIamAccount,
+      adminPermissionAssignments,
+      adminAccessBlockedReason,
+      adminIamContext,
       sessionState,
       authService: authServiceRef.current!,
       refreshAccountData,
@@ -613,6 +723,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }),
     [
       account,
+      adminAccessBlockedReason,
+      adminIamAccount,
+      adminIamContext,
+      adminPermissionAssignments,
       authStatus,
       authUser,
       businessProfile,
@@ -624,6 +738,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isAuthLoading,
       isAuthenticated,
       isDemoMode,
+      isInternalAdmin,
       isLiveBackend,
       isPasswordRecoveryMode,
       liveProfile,

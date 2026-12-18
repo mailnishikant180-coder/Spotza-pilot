@@ -58,6 +58,8 @@ export function RoleSwitcherModal({ isOpen, onClose }: RoleSwitcherModalProps) {
     pendingRoleRequests,
     isAuthenticated,
     isLiveBackend,
+    isInternalAdmin,
+    adminIamContext,
     enableAccountRole,
     requestRoleActivation,
   } = useAuth();
@@ -65,22 +67,32 @@ export function RoleSwitcherModal({ isOpen, onClose }: RoleSwitcherModalProps) {
   const [roleActionError, setRoleActionError] = useState<string | null>(null);
   const [activatingRole, setActivatingRole] = useState<UserRole | null>(null);
 
-  const visibleOptions = enabledRoles.includes('admin')
-    ? [
-        ...BASE_ROLE_OPTIONS,
-        {
-          role: 'admin' as const,
-          title: 'Admin',
-          description:
-            'Manage platform feature availability and administrative controls.',
-          targetRoute: ROUTE_NAMESPACES.ADMIN,
-          icon: ShieldCheck,
-        },
-      ]
-    : BASE_ROLE_OPTIONS;
+  const adminOption = {
+    role: 'admin' as const,
+    title: adminIamContext.tierLabel
+      ? `Admin (${adminIamContext.tierLabel})`
+      : 'Admin',
+    description:
+      'Operate inside the isolated SPOTZA Admin Command Centre according to your verified 4D permissions.',
+    targetRoute: ROUTE_NAMESPACES.ADMIN,
+    icon: ShieldCheck,
+  };
+
+  const visibleOptions = isInternalAdmin
+    ? [adminOption]
+    : enabledRoles.includes('admin')
+      ? [...BASE_ROLE_OPTIONS, adminOption]
+      : BASE_ROLE_OPTIONS;
 
   const handleSelectRole = async (role: UserRole, targetRoute: string) => {
     setRoleActionError(null);
+
+    if (isInternalAdmin && role !== 'admin') {
+      setRoleActionError(
+        'Internal Admin identities are strictly separated from external Driver, Owner, and Partner accounts.'
+      );
+      return;
+    }
 
     if (!isAuthenticated && role !== 'driver') {
       onClose();
@@ -118,11 +130,13 @@ export function RoleSwitcherModal({ isOpen, onClose }: RoleSwitcherModalProps) {
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title="Switch SPOTZA Role"
+      title={isInternalAdmin ? 'Internal Admin Identity' : 'Switch SPOTZA Role'}
       description={
-        account
-          ? `Single account (${customerProfile?.fullName ?? account.accountId}) — switching roles never signs you out.`
-          : 'Switch between Driver, Individual Owner, and Business Partner.'
+        isInternalAdmin
+          ? 'Internal Admin identities are isolated from external Driver, Individual Owner, and Business Partner accounts.'
+          : account
+            ? `Single account (${customerProfile?.fullName ?? account.accountId}) — switching roles never signs you out.`
+            : 'Switch between Driver, Individual Owner, and Business Partner.'
       }
       footer={
         <div className="flex w-full items-center justify-between gap-2">
@@ -143,6 +157,13 @@ export function RoleSwitcherModal({ isOpen, onClose }: RoleSwitcherModalProps) {
       }
     >
       <div className="space-y-3">
+        {isInternalAdmin && (
+          <Alert variant="info" title="Identity Separation Enforced">
+            To use SPOTZA as a Driver, Individual Owner, or Business Partner,
+            sign in with a separate external customer account.
+          </Alert>
+        )}
+
         {!isAuthenticated && (
           <Alert variant="warning" title="Sign In Required for Owner Roles">
             Protected Individual Owner and Business Partner dashboards require

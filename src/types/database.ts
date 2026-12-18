@@ -1204,6 +1204,76 @@ export type FacilityComplaintResponseInsert = {
   attachment_paths?: string[];
 };
 
+export type AdminAccountRow = {
+  id: string;
+  user_id: string;
+  admin_email: string;
+  full_name: string;
+  tier: string;
+  status: 'invited' | 'active' | 'suspended' | 'revoked';
+  is_bootstrap_founder: boolean;
+  department: string | null;
+  notes: string | null;
+  session_version: number;
+  can_delegate: boolean;
+  max_delegable_tier: string | null;
+  delegation_scope_limit: Record<string, unknown>;
+  invited_by: string | null;
+  created_by: string | null;
+  approved_by: string | null;
+  suspended_by: string | null;
+  suspended_at: string | null;
+  suspension_reason: string | null;
+  revoked_by: string | null;
+  revoked_at: string | null;
+  revocation_reason: string | null;
+  last_activated_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AdminPermissionAssignmentRow = {
+  id: string;
+  admin_account_id: string;
+  module_key: string;
+  allowed_actions: string[];
+  scope_type: string;
+  scope_values: string[];
+  can_delegate: boolean;
+  delegatable_actions: string[];
+  granted_by: string | null;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AdminBootstrapStateRow = {
+  id: number;
+  is_completed: boolean;
+  principal_admin_account_id: string | null;
+  principal_admin_user_id: string | null;
+  completed_at: string | null;
+  bootstrap_method: string | null;
+  created_at: string;
+};
+
+export type AdminAuditLogRow = {
+  id: string;
+  actor_admin_id: string | null;
+  actor_user_id: string | null;
+  actor_email: string | null;
+  actor_tier: string | null;
+  action_type: string;
+  target_admin_id: string | null;
+  target_user_id: string | null;
+  target_email: string | null;
+  before_state: Record<string, unknown> | null;
+  after_state: Record<string, unknown> | null;
+  reason: string | null;
+  request_context: Record<string, unknown>;
+  created_at: string;
+};
+
 export type Database = {
   public: {
     Tables: {
@@ -1431,6 +1501,30 @@ export type Database = {
         Update: Record<string, never>;
         Relationships: [];
       };
+      admin_accounts: {
+        Row: AdminAccountRow;
+        Insert: Partial<AdminAccountRow>;
+        Update: Partial<AdminAccountRow>;
+        Relationships: [];
+      };
+      admin_permission_assignments: {
+        Row: AdminPermissionAssignmentRow;
+        Insert: Partial<AdminPermissionAssignmentRow>;
+        Update: Partial<AdminPermissionAssignmentRow>;
+        Relationships: [];
+      };
+      admin_bootstrap_state: {
+        Row: AdminBootstrapStateRow;
+        Insert: Partial<AdminBootstrapStateRow>;
+        Update: Partial<AdminBootstrapStateRow>;
+        Relationships: [];
+      };
+      admin_audit_logs: {
+        Row: AdminAuditLogRow;
+        Insert: Partial<AdminAuditLogRow>;
+        Update: Record<string, never>;
+        Relationships: [];
+      };
     };
     Views: {
       public_parking_discovery: {
@@ -1552,6 +1646,29 @@ export type Database = {
           p_membership_id: string;
         };
         Returns: OperatorStaffMembershipRow;
+      };
+      get_my_admin_iam_context: {
+        Args: Record<string, never>;
+        Returns: Record<string, unknown>;
+      };
+      set_admin_account_status: {
+        Args: {
+          p_target_admin_id: string;
+          p_new_status: string;
+          p_reason: string;
+        };
+        Returns: AdminAccountRow;
+      };
+      update_admin_permissions_and_delegation: {
+        Args: {
+          p_target_admin_id: string;
+          p_new_tier?: string | null;
+          p_can_delegate?: boolean | null;
+          p_max_delegable_tier?: string | null;
+          p_assignments?: unknown;
+          p_reason?: string;
+        };
+        Returns: AdminAccountRow;
       };
     };
   };

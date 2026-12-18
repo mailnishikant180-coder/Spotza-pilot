@@ -28,6 +28,11 @@ const AdminFeatureSettingsPage = lazy(() =>
     default: m.AdminFeatureSettingsPage,
   }))
 );
+const AdminIamPage = lazy(() =>
+  import('@/src/pages/admin/AdminIamPage').then((m) => ({
+    default: m.AdminIamPage,
+  }))
+);
 const BusinessDashboard = lazy(() =>
   import('@/src/pages/business-partner/BusinessDashboard').then((m) => ({
     default: m.BusinessDashboard,
@@ -661,17 +666,10 @@ export function AppRouter() {
                   />
                 }
               >
+                {/* Admin Identity & Access Management (Chunk 2B) */}
                 <Route
                   path="iam"
-                  element={
-                    <WorkspaceSectionShell
-                      title="Admin Identity & Access Management"
-                      roleLabel="Admin Command Centre"
-                      description="Role tier assignments across Principal Admin, C-suite Master Admin, Head Admin, Admin, and Operational Staff."
-                      overviewPath={ADMIN_ROUTES.DASHBOARD}
-                      permissionNote="Restricted strictly to Principal Admin (admin.iam.manage)."
-                    />
-                  }
+                  element={<AdminIamPage />}
                 />
               </Route>
               <Route

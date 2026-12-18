@@ -131,4 +131,35 @@ describe('SPOTZA SQL Migration Sequence, RLS & Security Audit', () => {
     expect(dbTypes).not.toContain('requested_amount: number;');
     expect(dbTypes).not.toContain('cash_expected_amount: number;');
   });
+
+  it('enforces single Principal Admin IAM, identity isolation, immutable audit trail, and 0016 RLS remediation in 0018', () => {
+    const expectedPrefixes = Array.from({ length: 18 }, (_, idx) =>
+      String(idx + 1).padStart(4, '0')
+    );
+    for (const prefix of expectedPrefixes) {
+      expect(files.some((f) => f.startsWith(`${prefix}_`))).toBe(true);
+    }
+
+    const m0018 = readMigration('0018_');
+    expect(m0018).toContain('uq_single_principal_admin');
+    expect(m0018).toContain('chk_principal_cannot_be_suspended_or_revoked');
+    expect(m0018).toContain('ALTER TABLE public.admin_accounts ENABLE ROW LEVEL SECURITY;');
+    expect(m0018).toContain('ALTER TABLE public.admin_permission_assignments ENABLE ROW LEVEL SECURITY;');
+    expect(m0018).toContain('ALTER TABLE public.admin_bootstrap_state ENABLE ROW LEVEL SECURITY;');
+    expect(m0018).toContain('ALTER TABLE public.admin_audit_logs ENABLE ROW LEVEL SECURITY;');
+    expect(m0018).toContain('prevent_admin_audit_log_mutation');
+    expect(m0018).toContain('IMMUTABLE_AUDIT_LOG');
+    expect(m0018).toContain('enforce_user_role_identity_boundary');
+    expect(m0018).toContain('enforce_admin_account_isolation');
+    expect(m0018).toContain('block_admin_from_operator_staff');
+    expect(m0018).toContain('SET search_path = pg_catalog, public');
+    expect(m0018).toContain("manual_bypass_audits");
+    expect(m0018).toContain("business_payout_settings");
+    expect(m0018).toContain("refund_requests");
+
+    const invalidInsertPolicy =
+      /CREATE\s+POLICY[\s\S]{0,200}?FOR\s+INSERT[\s\S]{0,200}?\bUSING\s*\(/i;
+    expect(invalidInsertPolicy.test(m0018)).toBe(false);
+  });
 });
+

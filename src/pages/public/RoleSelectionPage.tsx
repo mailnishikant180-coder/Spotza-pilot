@@ -82,6 +82,8 @@ export function RoleSelectionPage() {
     enabledRoles,
     pendingRoleRequests,
     isLiveBackend,
+    isInternalAdmin,
+    adminIamContext,
     enableAccountRole,
     signOut,
     requestRoleActivation,
@@ -94,27 +96,37 @@ export function RoleSelectionPage() {
   );
   const [roleError, setRoleError] = useState<string | null>(null);
 
-  const visibleCards = enabledRoles.includes('admin')
-    ? [
-        ...BASE_ROLE_CARDS,
-        {
-          role: 'admin' as const,
-          title: 'Admin',
-          subtitle: 'Platform Controls',
-          description:
-            'Manage admin-controlled future feature availability flags under strict PostgreSQL RLS authorization.',
-          targetRoute: ROUTE_NAMESPACES.ADMIN,
-          ctaLabel: 'Open Admin Controls',
-          icon: ShieldCheck,
-        },
-      ]
-    : BASE_ROLE_CARDS;
+  const adminCard = {
+    role: 'admin' as const,
+    title: adminIamContext.tierLabel
+      ? `Admin Command Centre (${adminIamContext.tierLabel})`
+      : 'Admin',
+    subtitle: 'Internal Platform Governance',
+    description:
+      'Operate inside the isolated Admin Command Centre according to your verified permissions and audit boundaries.',
+    targetRoute: ROUTE_NAMESPACES.ADMIN,
+    ctaLabel: 'Open Admin Command Centre',
+    icon: ShieldCheck,
+  };
+
+  const visibleCards = isInternalAdmin
+    ? [adminCard]
+    : enabledRoles.includes('admin')
+      ? [...BASE_ROLE_CARDS, adminCard]
+      : BASE_ROLE_CARDS;
 
   const handleChooseRole = async (
     role: SpotzaUserRole,
     targetRoute: string
   ) => {
     setRoleError(null);
+    if (isInternalAdmin && role !== 'admin') {
+      setRoleError(
+        'Internal Admin identities cannot open external Driver, Owner, or Partner roles.'
+      );
+      return;
+    }
+
     if (role !== 'driver' && !enabledRoles.includes(role)) {
       if (role === 'admin') {
         setRoleError(
@@ -182,18 +194,27 @@ export function RoleSelectionPage() {
             </Badge>
           </div>
           <h1 className="text-2xl font-extrabold tracking-tight text-[var(--spotza-deep-forest)] sm:text-3xl">
-            Choose your {BRAND.name} role
+            {isInternalAdmin
+              ? `${BRAND.name} Internal Admin Session`
+              : `Choose your ${BRAND.name} role`}
           </h1>
           <p className="mx-auto max-w-2xl text-sm leading-relaxed text-[var(--spotza-text-secondary)] sm:text-base">
-            One account across Driver, Individual Owner, and Business Partner
-            roles — switching workspaces preserves your data and never signs you
-            out.
+            {isInternalAdmin
+              ? 'This authenticated account is an isolated internal Admin identity and operates exclusively inside the Admin Command Centre.'
+              : 'One account across Driver, Individual Owner, and Business Partner roles — switching workspaces preserves your data and never signs you out.'}
           </p>
         </header>
 
         {roleError && (
           <Alert variant="error" title="Role Access Notice">
             {roleError}
+          </Alert>
+        )}
+
+        {isInternalAdmin && (
+          <Alert variant="info" title="Internal Admin Identity Isolation">
+            External Driver, Individual Owner, and Business Partner roles are
+            strictly disabled for internal SPOTZA Admin accounts.
           </Alert>
         )}
 
@@ -211,7 +232,9 @@ export function RoleSelectionPage() {
 
         <section
           aria-label="Choose SPOTZA role"
-          className="grid gap-5 md:grid-cols-3"
+          className={
+            isInternalAdmin ? 'mx-auto max-w-lg' : 'grid gap-5 md:grid-cols-3'
+          }
         >
           {visibleCards.map((card) => {
             const Icon = card.icon;

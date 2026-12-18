@@ -21,4 +21,5 @@ export * from './commission/commissionService';
 export * from './ev/evChargerService';
 export * from './staff/staffService';
 export * from './complaints/complaintService';
+export * from './iam/adminIamService';
 export * from './locationService';
