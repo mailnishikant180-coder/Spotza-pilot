@@ -13,8 +13,14 @@ import {
   updateAdminStatus,
 } from './server/adminIamCore.ts';
 import { createSupabaseAdminIamStore } from './server/supabaseAdminStore.ts';
+import {
+  sha256Hex,
+  verifyWebhookHmacSignature,
+  type SupportedWebhookProvider,
+} from './src/services/payments/webhookProcessor.ts';
+import type { Database } from './src/types/database.ts';
 
-function resolveServerSupabaseStore() {
+function createServerSupabaseClient() {
   const url =
     process.env.SUPABASE_URL?.trim() ||
     process.env.VITE_SUPABASE_URL?.trim() ||
@@ -25,11 +31,15 @@ function resolveServerSupabaseStore() {
     return null;
   }
 
-  const supabaseAdmin = createClient(url, serviceKey, {
+  return createClient<Database>(url, serviceKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
+}
 
-  return createSupabaseAdminIamStore(supabaseAdmin);
+function resolveServerSupabaseStore() {
+  const supabaseAdmin = createServerSupabaseClient();
+  if (!supabaseAdmin) return null;
+  return createSupabaseAdminIamStore(supabaseAdmin as never);
 }
 
 function getServerIamEnv() {
@@ -63,7 +73,14 @@ function sendNotConfigured(res: Response) {
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '1mb' }));
+  app.use(
+    express.json({
+      limit: '1mb',
+      verify: (req, _res, buf) => {
+        (req as Request & { rawBody?: string }).rawBody = buf.toString('utf8');
+      },
+    })
+  );
 
   app.get('/api/health', (_req, res) => {
     const store = resolveServerSupabaseStore();
@@ -72,7 +89,155 @@ async function startServer() {
       ok: true,
       serverIamReady: Boolean(store),
       bootstrapConfigured: Boolean(envCfg.principalAdminEmail),
+      webhookProvidersConfigured: {
+        razorpay: Boolean(process.env.RAZORPAY_WEBHOOK_SECRET?.trim()),
+        stripe: Boolean(process.env.STRIPE_WEBHOOK_SECRET?.trim()),
+        custom_partner: Boolean(process.env.CUSTOM_PARTNER_WEBHOOK_SECRET?.trim()),
+      },
     });
+  });
+
+  app.post('/api/webhooks/payment/:provider', async (req, res) => {
+    try {
+      const providerParam = String(req.params.provider || '').toLowerCase();
+      if (
+        providerParam !== 'razorpay' &&
+        providerParam !== 'stripe' &&
+        providerParam !== 'custom_partner'
+      ) {
+        return res.status(400).json({ ok: false, error: 'Unsupported payment webhook provider.' });
+      }
+      const provider: SupportedWebhookProvider = providerParam;
+      const secret =
+        provider === 'stripe'
+          ? (process.env.STRIPE_WEBHOOK_SECRET ?? '').trim()
+          : provider === 'razorpay'
+            ? (process.env.RAZORPAY_WEBHOOK_SECRET ?? '').trim()
+            : (process.env.CUSTOM_PARTNER_WEBHOOK_SECRET ?? '').trim();
+
+      if (!secret) {
+        return res.status(503).json({
+          ok: false,
+          error: `Webhook secret for ${provider} is not configured on this server.`,
+        });
+      }
+
+      const supabaseAdmin = createServerSupabaseClient();
+      if (!supabaseAdmin) {
+        return sendNotConfigured(res);
+      }
+
+      const rawBody =
+        (req as Request & { rawBody?: string }).rawBody ?? JSON.stringify(req.body ?? {});
+      const signatureHeader =
+        provider === 'stripe'
+          ? req.get('stripe-signature') ?? null
+          : provider === 'razorpay'
+            ? req.get('x-razorpay-signature') ?? null
+            : req.get('x-webhook-signature') ?? null;
+
+      const signatureValid = await verifyWebhookHmacSignature({
+        rawBody,
+        signatureHeader,
+        webhookSecret: secret,
+      });
+
+      if (!signatureValid) {
+        return res.status(401).json({
+          ok: false,
+          error: 'INVALID_SIGNATURE',
+          message: 'Webhook HMAC signature verification failed.',
+        });
+      }
+
+      const payload = (req.body ?? {}) as Record<string, unknown>;
+      const paymentEntity = (
+        (payload.payload as Record<string, unknown> | undefined)?.payment as
+          | Record<string, unknown>
+          | undefined
+      )?.entity as Record<string, unknown> | undefined;
+      const stripeObj = (payload.data as Record<string, unknown> | undefined)?.object as
+        | Record<string, unknown>
+        | undefined;
+      const stripeMeta = stripeObj?.metadata as Record<string, unknown> | undefined;
+
+      const eventId = String(payload.id ?? payload.event_id ?? '').trim();
+      const eventType = String(payload.event ?? payload.type ?? 'payment.event');
+      const orderId = String(
+        payload.order_id ?? stripeMeta?.order_id ?? paymentEntity?.order_id ?? ''
+      ).trim();
+      const providerPaymentId =
+        String(payload.payment_id ?? stripeObj?.id ?? paymentEntity?.id ?? '').trim() || null;
+
+      if (!eventId || !orderId) {
+        return res.status(400).json({
+          ok: false,
+          error: 'Webhook payload missing required eventId or orderId.',
+        });
+      }
+
+      const rawAmount = Number(
+        payload.amount ?? stripeObj?.amount ?? paymentEntity?.amount ?? 0
+      );
+      const amount = provider === 'custom_partner' ? rawAmount : rawAmount / 100;
+      const currency = String(
+        payload.currency ?? stripeObj?.currency ?? paymentEntity?.currency ?? 'INR'
+      ).toUpperCase();
+      const lowerType = eventType.toLowerCase();
+      const targetPaymentStatus =
+        lowerType.includes('captured') || lowerType.includes('succeeded')
+          ? 'captured'
+          : lowerType.includes('failed')
+            ? 'failed'
+            : lowerType.includes('expired')
+              ? 'expired'
+              : 'processing';
+
+      const payloadSha256 = await sha256Hex(rawBody);
+      const { data, error } = await supabaseAdmin.rpc('process_payment_webhook_event', {
+        p_provider: provider,
+        p_event_id: eventId,
+        p_event_type: eventType,
+        p_order_id: orderId,
+        p_provider_payment_id: providerPaymentId,
+        p_target_payment_status: targetPaymentStatus,
+        p_amount: amount,
+        p_currency: currency,
+        p_signature_verified: true,
+        p_payload_sha256: payloadSha256,
+        p_raw_payload: payload,
+      });
+
+      if (error) {
+        return res.status(500).json({ ok: false, error: error.message });
+      }
+
+      const result = (data ?? [])[0];
+      if (!result || !result.ok) {
+        return res.status(400).json({
+          ok: false,
+          error: result?.error_message || 'Webhook state transition rejected.',
+        });
+      }
+
+      if (result.booking_id && targetPaymentStatus === 'captured') {
+        await supabaseAdmin.rpc('assign_booking_gate_otps', {
+          p_booking_id: result.booking_id,
+        });
+      }
+
+      return res.json({
+        ok: true,
+        received: true,
+        processingStatus: result.processing_status,
+        bookingId: result.booking_id ?? null,
+      });
+    } catch (error) {
+      return res.status(500).json({
+        ok: false,
+        error: error instanceof Error ? error.message : 'Webhook processing failed.',
+      });
+    }
   });
 
   app.get('/api/admin/iam/context', async (req, res) => {

@@ -1,6 +1,15 @@
-import { useMemo, useState } from 'react';
-import { CalendarCheck2, CarFront, Clock, MapPin } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  CalendarCheck2,
+  CarFront,
+  Clock,
+  KeyRound,
+  MapPin,
+  Printer,
+  RefreshCcw,
+} from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import { useAuth } from '@/src/app/AuthContext';
 import {
   Alert,
   Badge,
@@ -9,9 +18,17 @@ import {
   Container,
   Divider,
   EmptyState,
+  Input,
   Modal,
 } from '@/src/components';
 import { DRIVER_ROUTES } from '@/src/constants/routes';
+import {
+  bookingService,
+  buildPrintableReceipt,
+  gateOperationsService,
+  type BookingRecord,
+  type PrintableReceiptData,
+} from '@/src/services';
 import { cn } from '@/src/utils/cn';
 import { useDriverState } from '../context/DriverStateContext';
 import type {
@@ -34,6 +51,15 @@ function getBookingBadgeVariant(status: DemoBookingStatus) {
     default:
       return 'default' as const;
   }
+}
+
+function mapLiveBookingStatusToGroup(status: string): DemoBookingStatus {
+  if (status === 'active') return 'active';
+  if (status === 'completed') return 'completed';
+  if (status === 'cancelled' || status === 'expired' || status === 'payment_failed') {
+    return 'cancelled';
+  }
+  return 'upcoming';
 }
 
 function BookingSummaryCard({
@@ -69,7 +95,7 @@ function BookingSummaryCard({
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-sm font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
-            Est. {formatCurrency(booking.estimatedTotal)}
+            {formatCurrency(booking.estimatedTotal)}
           </span>
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -123,40 +149,87 @@ const BOOKING_SECTIONS: ReadonlyArray<{
 }> = [
   {
     status: 'active',
-    title: 'Active Bookings (Demo)',
-    emptyTitle: 'No active demo sessions',
-    emptyDescription: 'Active in-progress parking demos appear here.',
+    title: 'Active Sessions',
+    emptyTitle: 'No active parking sessions',
+    emptyDescription: 'Bookings checked into a facility appear here.',
   },
   {
     status: 'upcoming',
-    title: 'Upcoming Bookings (Demo)',
-    emptyTitle: 'No upcoming demo bookings',
-    emptyDescription:
-      'Use quick booking on any parking space to add a frontend preview entry.',
+    title: 'Upcoming & Awaiting Payment',
+    emptyTitle: 'No upcoming bookings',
+    emptyDescription: 'Search and reserve a parking space to manage check-in OTPs here.',
   },
   {
     status: 'completed',
-    title: 'Completed Bookings (Demo)',
-    emptyTitle: 'No completed demo bookings',
-    emptyDescription: 'Completed demo parking summaries appear here.',
+    title: 'Completed Bookings',
+    emptyTitle: 'No completed bookings yet',
+    emptyDescription: 'Completed parking sessions and receipts appear here.',
   },
   {
     status: 'cancelled',
-    title: 'Cancelled Bookings (Demo)',
-    emptyTitle: 'No cancelled demo bookings',
-    emptyDescription: 'Cancelled demo parking records appear here.',
+    title: 'Cancelled / Expired Bookings',
+    emptyTitle: 'No cancelled bookings',
+    emptyDescription: 'Cancelled or expired reservation records appear here.',
   },
 ];
 
 export function MyBookings() {
   const navigate = useNavigate();
-  const { demoBookings, clearDemoBookings, restoreDemoBookings } =
-    useDriverState();
+  const { authUser, isLiveBackend } = useAuth();
+  const {
+    demoBookings,
+    liveConfirmedListings,
+    clearDemoBookings,
+    restoreDemoBookings,
+    notify,
+  } = useDriverState();
+
   const [activeTab, setActiveTab] = useState<BookingFilterTab>('all');
-  const [selectedBooking, setSelectedBooking] =
+  const [selectedDemoBooking, setSelectedDemoBooking] =
     useState<DemoBookingItem | null>(null);
 
-  const grouped = useMemo(() => {
+  const [liveBookings, setLiveBookings] = useState<readonly BookingRecord[]>([]);
+  const [isLoadingLive, setIsLoadingLive] = useState(false);
+  const [liveError, setLiveError] = useState<string | null>(null);
+  const [selectedLiveBooking, setSelectedLiveBooking] =
+    useState<BookingRecord | null>(null);
+  const [isMutatingLive, setIsMutatingLive] = useState(false);
+  const [refundReason, setRefundReason] = useState('');
+  const [showRefundForm, setShowRefundForm] = useState(false);
+  const [printableReceipt, setPrintableReceipt] =
+    useState<PrintableReceiptData | null>(null);
+
+  const showLiveView = Boolean(isLiveBackend && authUser);
+
+  const listingTitleById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const item of liveConfirmedListings) {
+      map.set(item.listing_id, `${item.title} (${item.locality})`);
+    }
+    return map;
+  }, [liveConfirmedListings]);
+
+  const loadLiveBookings = useCallback(async () => {
+    if (!showLiveView) {
+      setLiveBookings([]);
+      return;
+    }
+    setIsLoadingLive(true);
+    setLiveError(null);
+    const res = await bookingService.fetchBookingsForUser(authUser?.id);
+    setIsLoadingLive(false);
+    if (!res.ok) {
+      setLiveError(res.error.message);
+      return;
+    }
+    setLiveBookings(res.data);
+  }, [authUser?.id, showLiveView]);
+
+  useEffect(() => {
+    void loadLiveBookings();
+  }, [loadLiveBookings]);
+
+  const groupedDemo = useMemo(() => {
     const map: Record<DemoBookingStatus, DemoBookingItem[]> = {
       active: [],
       upcoming: [],
@@ -169,18 +242,120 @@ export function MyBookings() {
     return map;
   }, [demoBookings]);
 
-  const tabs: ReadonlyArray<{ id: BookingFilterTab; label: string }> = [
-    { id: 'all', label: `All (${demoBookings.length})` },
-    { id: 'active', label: `Active (${grouped.active.length})` },
-    { id: 'upcoming', label: `Upcoming (${grouped.upcoming.length})` },
-    { id: 'completed', label: `Completed (${grouped.completed.length})` },
-    { id: 'cancelled', label: `Cancelled (${grouped.cancelled.length})` },
-  ];
+  const groupedLive = useMemo(() => {
+    const map: Record<DemoBookingStatus, BookingRecord[]> = {
+      active: [],
+      upcoming: [],
+      completed: [],
+      cancelled: [],
+    };
+    for (const item of liveBookings) {
+      map[mapLiveBookingStatusToGroup(item.bookingStatus)].push(item);
+    }
+    return map;
+  }, [liveBookings]);
+
+  const activeTotalCount = showLiveView ? liveBookings.length : demoBookings.length;
+
+  const tabs: ReadonlyArray<{ id: BookingFilterTab; label: string }> = showLiveView
+    ? [
+        { id: 'all', label: `All (${liveBookings.length})` },
+        { id: 'active', label: `Active (${groupedLive.active.length})` },
+        { id: 'upcoming', label: `Upcoming (${groupedLive.upcoming.length})` },
+        { id: 'completed', label: `Completed (${groupedLive.completed.length})` },
+        { id: 'cancelled', label: `Cancelled (${groupedLive.cancelled.length})` },
+      ]
+    : [
+        { id: 'all', label: `All (${demoBookings.length})` },
+        { id: 'active', label: `Active (${groupedDemo.active.length})` },
+        { id: 'upcoming', label: `Upcoming (${groupedDemo.upcoming.length})` },
+        { id: 'completed', label: `Completed (${groupedDemo.completed.length})` },
+        { id: 'cancelled', label: `Cancelled (${groupedDemo.cancelled.length})` },
+      ];
 
   const visibleSections =
     activeTab === 'all'
       ? BOOKING_SECTIONS
       : BOOKING_SECTIONS.filter((section) => section.status === activeTab);
+
+  const handleConfirmPayAtFacility = async (booking: BookingRecord) => {
+    setIsMutatingLive(true);
+    const res = await gateOperationsService.confirmPayAtFacility(booking.id);
+    setIsMutatingLive(false);
+    if (!res.ok) {
+      notify('error', 'Pay at Facility Failed', res.error.message);
+      return;
+    }
+    notify(
+      'success',
+      'Confirmed with 4-Digit Gate OTPs',
+      `Entry OTP: ${res.data.entryOtp} · Exit OTP: ${res.data.exitOtp}`
+    );
+    await loadLiveBookings();
+    setSelectedLiveBooking(null);
+  };
+
+  const handleCancelLiveBooking = async (booking: BookingRecord) => {
+    setIsMutatingLive(true);
+    const res = await bookingService.cancelBooking(
+      booking.id,
+      'Cancelled by driver from My Bookings'
+    );
+    setIsMutatingLive(false);
+    if (!res.ok) {
+      notify('error', 'Cancellation Blocked', res.error.message);
+      return;
+    }
+    notify('info', 'Booking Cancelled', `Reference ${booking.bookingReference} cancelled.`);
+    await loadLiveBookings();
+    setSelectedLiveBooking(null);
+  };
+
+  const handleRequestRefund = async (booking: BookingRecord) => {
+    setIsMutatingLive(true);
+    const res = await gateOperationsService.requestBookingRefund({
+      bookingId: booking.id,
+      requestedAmount: booking.totalAmount,
+      cancellationReason: refundReason,
+    });
+    setIsMutatingLive(false);
+    if (!res.ok) {
+      notify('error', 'Refund Request Error', res.error.message);
+      return;
+    }
+    notify(
+      'success',
+      'Refund Request Submitted',
+      'Your refund request is queued for admin review.'
+    );
+    setShowRefundForm(false);
+    setRefundReason('');
+    await loadLiveBookings();
+    setSelectedLiveBooking(null);
+  };
+
+  const openReceipt = (booking: BookingRecord) => {
+    const title = listingTitleById.get(booking.listingId) ?? 'SPOTZA Parking Facility';
+    setPrintableReceipt(
+      buildPrintableReceipt({
+        bookingReference: booking.bookingReference,
+        facilityTitle: title,
+        vehicleCategory: booking.vehicleCategory,
+        startDatetime: booking.startDatetime,
+        endDatetime: booking.endDatetime,
+        bookingStatus: booking.bookingStatus,
+        paymentStatus: booking.paymentStatus,
+        paymentMethod: booking.paymentMethod,
+        baseAmount: booking.baseAmount,
+        evChargingAmount: booking.evChargingAmount,
+        serviceFeeAmount: booking.serviceFeeAmount,
+        taxAmount: booking.taxAmount,
+        totalAmount: booking.totalAmount,
+        extraTimeCharge: booking.extraTimeCharge,
+        currency: booking.currency,
+      })
+    );
+  };
 
   return (
     <Container maxWidth="xl" className="space-y-6 py-6 sm:py-8">
@@ -190,17 +365,28 @@ export function MyBookings() {
             <h1 className="text-2xl font-extrabold tracking-tight text-[var(--spotza-deep-forest)]">
               My Bookings
             </h1>
-            <Badge variant="info" showIcon={false}>
-              Demo Data
+            <Badge variant={showLiveView ? 'success' : 'info'} showIcon={false}>
+              {showLiveView ? 'Live Reservations' : 'Demo Data'}
             </Badge>
           </div>
           <p className="mt-1 text-sm text-[var(--spotza-text-secondary)]">
-            Upcoming, active, completed, and cancelled parking summaries using
-            clearly labeled demo records.
+            {showLiveView
+              ? 'Manage active reservations, single-use 4-digit gate Entry/Exit OTPs, cancellations, refunds, and receipts.'
+              : 'Upcoming, active, completed, and cancelled parking summaries using clearly labeled demo records.'}
           </p>
         </div>
 
-        {demoBookings.length > 0 ? (
+        {showLiveView ? (
+          <Button
+            variant="outline"
+            size="sm"
+            isLoading={isLoadingLive}
+            leftIcon={<RefreshCcw className="h-4 w-4" />}
+            onClick={() => void loadLiveBookings()}
+          >
+            Refresh Bookings
+          </Button>
+        ) : demoBookings.length > 0 ? (
           <Button variant="outline" size="sm" onClick={clearDemoBookings}>
             Preview Empty State
           </Button>
@@ -211,14 +397,22 @@ export function MyBookings() {
         )}
       </div>
 
-      <Alert variant="info" title="Demo Booking Records">
-        Items shown here are frontend demo records only. Live reservations,
-        cancellations, refunds, and receipts are not connected.
-      </Alert>
+      {!showLiveView && (
+        <Alert variant="info" title="Demo Booking Records">
+          Items shown here are frontend demo records. Sign in with Supabase enabled
+          to create and manage live parking reservations.
+        </Alert>
+      )}
+
+      {liveError && (
+        <Alert variant="error" title="Failed to Load Bookings">
+          {liveError}
+        </Alert>
+      )}
 
       <div
         role="tablist"
-        aria-label="Filter demo bookings"
+        aria-label="Filter bookings"
         className="flex flex-wrap gap-1 rounded-xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-white)] p-1"
       >
         {tabs.map((tab) => (
@@ -241,11 +435,15 @@ export function MyBookings() {
         ))}
       </div>
 
-      {demoBookings.length === 0 ? (
+      {activeTotalCount === 0 ? (
         <EmptyState
           icon={<CalendarCheck2 className="h-5 w-5" />}
-          title="No demo bookings to display"
-          description="Explore sample parking spaces or restore the demo booking list to inspect active, upcoming, completed, and cancelled cards."
+          title={showLiveView ? 'No bookings yet' : 'No demo bookings to display'}
+          description={
+            showLiveView
+              ? 'Search nearby parking facilities to book your first space.'
+              : 'Explore sample parking spaces or restore the demo booking list.'
+          }
           action={
             <div className="flex flex-wrap justify-center gap-3">
               <Button
@@ -253,22 +451,121 @@ export function MyBookings() {
                 size="sm"
                 onClick={() => navigate(DRIVER_ROUTES.SEARCH)}
               >
-                Explore Demo Parking
+                Explore Parking
               </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={restoreDemoBookings}
-              >
-                Restore Demo Bookings
-              </Button>
+              {!showLiveView && (
+                <Button variant="outline" size="sm" onClick={restoreDemoBookings}>
+                  Restore Demo Bookings
+                </Button>
+              )}
             </div>
           }
         />
+      ) : showLiveView ? (
+        <div className="space-y-8">
+          {visibleSections.map((section) => {
+            const items = groupedLive[section.status];
+            return (
+              <section key={section.status} className="space-y-4">
+                <h2 className="text-lg font-bold text-[var(--spotza-deep-forest)]">
+                  {section.title}
+                </h2>
+                {items.length === 0 ? (
+                  <EmptyState
+                    compact
+                    title={section.emptyTitle}
+                    description={section.emptyDescription}
+                  />
+                ) : (
+                  <div className="grid gap-5 md:grid-cols-2">
+                    {items.map((booking) => (
+                      <Card
+                        key={booking.id}
+                        header={
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <p className="font-mono text-xs text-[var(--spotza-text-secondary)]">
+                                {booking.bookingReference}
+                              </p>
+                              <h3 className="text-base font-bold text-[var(--spotza-deep-forest)]">
+                                {listingTitleById.get(booking.listingId) ?? 'SPOTZA Facility'}
+                              </h3>
+                            </div>
+                            <Badge variant={getBookingBadgeVariant(mapLiveBookingStatusToGroup(booking.bookingStatus))}>
+                              {booking.bookingStatus}
+                            </Badge>
+                          </div>
+                        }
+                        footer={
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-sm font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
+                              {formatCurrency(
+                                booking.totalAmount + (booking.extraTimeCharge ?? 0),
+                                booking.currency === 'USD' ? 'USD' : 'INR'
+                              )}
+                            </span>
+                            <div className="flex flex-wrap gap-2">
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                leftIcon={<Printer className="h-3.5 w-3.5" />}
+                                onClick={() => openReceipt(booking)}
+                              >
+                                Receipt
+                              </Button>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => {
+                                  setShowRefundForm(false);
+                                  setSelectedLiveBooking(booking);
+                                }}
+                              >
+                                Gate OTPs &amp; Actions
+                              </Button>
+                            </div>
+                          </div>
+                        }
+                      >
+                        <div className="space-y-2 text-xs text-[var(--spotza-text-secondary)]">
+                          <p>
+                            {new Date(booking.startDatetime).toLocaleString()} –{' '}
+                            {new Date(booking.endDatetime).toLocaleString()}
+                          </p>
+                          <p>
+                            Vehicle: <strong>{booking.vehicleCategory}</strong> · Payment:{' '}
+                            <strong>{booking.paymentStatus}</strong>
+                            {booking.extraTimeCharge && booking.extraTimeCharge > 0
+                              ? ` · Overtime fee: ${formatCurrency(booking.extraTimeCharge)}`
+                              : ''}
+                          </p>
+                          {(booking.entryOtp || booking.exitOtp) && (
+                            <div className="flex flex-wrap gap-2 pt-1">
+                              {booking.entryOtp && (
+                                <Badge variant={booking.entryVerifiedAt ? 'default' : 'success'} showIcon={false}>
+                                  Entry OTP: {booking.entryVerifiedAt ? 'USED' : booking.entryOtp}
+                                </Badge>
+                              )}
+                              {booking.exitOtp && (
+                                <Badge variant={booking.exitVerifiedAt ? 'default' : 'info'} showIcon={false}>
+                                  Exit OTP: {booking.exitVerifiedAt ? 'USED' : booking.exitOtp}
+                                </Badge>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </Card>
+                    ))}
+                  </div>
+                )}
+              </section>
+            );
+          })}
+        </div>
       ) : (
         <div className="space-y-8">
           {visibleSections.map((section) => {
-            const items = grouped[section.status];
+            const items = groupedDemo[section.status];
             return (
               <section
                 key={section.status}
@@ -281,7 +578,6 @@ export function MyBookings() {
                 >
                   {section.title}
                 </h2>
-
                 {items.length === 0 ? (
                   <EmptyState
                     compact
@@ -294,7 +590,7 @@ export function MyBookings() {
                       <BookingSummaryCard
                         key={booking.id}
                         booking={booking}
-                        onInspectDetails={setSelectedBooking}
+                        onInspectDetails={setSelectedDemoBooking}
                         onInspectSpace={(parkingId) =>
                           navigate(`/driver/parking/${parkingId}`)
                         }
@@ -308,20 +604,214 @@ export function MyBookings() {
         </div>
       )}
 
+      {/* Live Booking Gate OTPs & Lifecycle Modal */}
       <Modal
-        isOpen={Boolean(selectedBooking)}
-        onClose={() => setSelectedBooking(null)}
+        isOpen={Boolean(selectedLiveBooking)}
+        onClose={() => setSelectedLiveBooking(null)}
+        title={`Booking ${selectedLiveBooking?.bookingReference ?? ''}`}
+        description="Gate OTPs, overtime notice, cancellation & refund actions"
+      >
+        {selectedLiveBooking && (
+          <div className="space-y-4 text-sm">
+            <div className="grid grid-cols-2 gap-3 rounded-xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-warm-white)] p-4">
+              <div>
+                <p className="flex items-center gap-1 text-xs font-semibold text-[var(--spotza-text-secondary)]">
+                  <KeyRound className="h-3.5 w-3.5 text-[var(--spotza-emerald)]" />
+                  Entry Gate OTP (4-digit)
+                </p>
+                <p className="mt-1 font-mono text-2xl font-extrabold tracking-widest text-[var(--spotza-deep-forest)]">
+                  {selectedLiveBooking.entryVerifiedAt
+                    ? 'USED'
+                    : selectedLiveBooking.entryOtp ?? 'Pending'}
+                </p>
+              </div>
+              <div>
+                <p className="flex items-center gap-1 text-xs font-semibold text-[var(--spotza-text-secondary)]">
+                  <KeyRound className="h-3.5 w-3.5 text-[var(--spotza-emerald)]" />
+                  Exit Gate OTP (4-digit)
+                </p>
+                <p className="mt-1 font-mono text-2xl font-extrabold tracking-widest text-[var(--spotza-deep-forest)]">
+                  {selectedLiveBooking.exitVerifiedAt
+                    ? 'USED'
+                    : selectedLiveBooking.exitOtp ?? 'Pending'}
+                </p>
+              </div>
+            </div>
+
+            {selectedLiveBooking.bookingStatus === 'awaiting_payment' && (
+              <Alert variant="info" title="Awaiting Payment Confirmation">
+                Switch this reservation to Pay at Facility to receive your 4-digit gate
+                OTPs immediately, or complete online payment once configured.
+                <div className="mt-3">
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    isLoading={isMutatingLive}
+                    onClick={() => void handleConfirmPayAtFacility(selectedLiveBooking)}
+                  >
+                    Confirm Pay at Facility Now
+                  </Button>
+                </div>
+              </Alert>
+            )}
+
+            {selectedLiveBooking.chargeableOvertimeMinutes &&
+              selectedLiveBooking.chargeableOvertimeMinutes > 0 && (
+                <Alert variant="warning" title="Overtime Billing Applied">
+                  Exceeded the 10-minute grace period by{' '}
+                  <strong>{selectedLiveBooking.chargeableOvertimeMinutes} min</strong>{' '}
+                  at 1.10x hourly rate. Extra charge:{' '}
+                  <strong>{formatCurrency(selectedLiveBooking.extraTimeCharge ?? 0)}</strong>.
+                </Alert>
+              )}
+
+            {showRefundForm && (
+              <div className="space-y-3 rounded-xl border border-[var(--spotza-border-subtle)] p-3">
+                <Input
+                  label="Refund Request Reason *"
+                  placeholder="e.g. Gate inaccessible / booking cancelled prior to arrival"
+                  value={refundReason}
+                  onChange={(e) => setRefundReason(e.target.value)}
+                />
+                <div className="flex gap-2">
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    isLoading={isMutatingLive}
+                    onClick={() => void handleRequestRefund(selectedLiveBooking)}
+                  >
+                    Submit Refund Request
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setShowRefundForm(false)}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-2 pt-2">
+              <Button
+                variant="outline"
+                size="sm"
+                leftIcon={<Printer className="h-3.5 w-3.5" />}
+                onClick={() => openReceipt(selectedLiveBooking)}
+              >
+                View Printable Receipt
+              </Button>
+              {(selectedLiveBooking.bookingStatus === 'awaiting_payment' ||
+                selectedLiveBooking.bookingStatus === 'confirmed') && (
+                <Button
+                  variant="danger"
+                  size="sm"
+                  isLoading={isMutatingLive}
+                  onClick={() => void handleCancelLiveBooking(selectedLiveBooking)}
+                >
+                  Cancel Booking
+                </Button>
+              )}
+              {(selectedLiveBooking.paymentStatus === 'captured' ||
+                selectedLiveBooking.paymentStatus === 'succeeded' ||
+                selectedLiveBooking.paymentStatus === 'cash_collected') &&
+                !showRefundForm && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setShowRefundForm(true)}
+                  >
+                    Request Refund
+                  </Button>
+                )}
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Printable Receipt Modal */}
+      <Modal
+        isOpen={Boolean(printableReceipt)}
+        onClose={() => setPrintableReceipt(null)}
+        title={`Parking Receipt ${printableReceipt?.receiptNumber ?? ''}`}
+        footer={
+          <div className="flex gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              leftIcon={<Printer className="h-3.5 w-3.5" />}
+              onClick={() => window.print()}
+            >
+              Print / Save PDF
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => setPrintableReceipt(null)}
+            >
+              Close
+            </Button>
+          </div>
+        }
+      >
+        {printableReceipt && (
+          <div className="space-y-3 rounded-xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-warm-white)] p-4 text-xs">
+            <div className="flex justify-between">
+              <span className="text-[var(--spotza-text-secondary)]">Reference</span>
+              <span className="font-mono font-bold">{printableReceipt.bookingReference}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-[var(--spotza-text-secondary)]">Facility</span>
+              <span className="font-semibold">{printableReceipt.facilityTitle}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-[var(--spotza-text-secondary)]">Payment Method</span>
+              <span className="font-semibold uppercase">{printableReceipt.paymentMethod}</span>
+            </div>
+            <Divider spacing="sm" />
+            <div className="flex justify-between">
+              <span>Base Parking</span>
+              <span className="tabular-nums">{formatCurrency(printableReceipt.baseAmount)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span>Platform Fee</span>
+              <span className="tabular-nums">{formatCurrency(printableReceipt.serviceFeeAmount)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span>GST / Tax</span>
+              <span className="tabular-nums">{formatCurrency(printableReceipt.taxAmount)}</span>
+            </div>
+            {printableReceipt.extraTimeCharge > 0 && (
+              <div className="flex justify-between text-amber-700">
+                <span>Overtime Charge (1.10x post-grace)</span>
+                <span className="tabular-nums">{formatCurrency(printableReceipt.extraTimeCharge)}</span>
+              </div>
+            )}
+            <Divider spacing="sm" />
+            <div className="flex justify-between text-sm font-extrabold text-[var(--spotza-deep-forest)]">
+              <span>Grand Total</span>
+              <span className="tabular-nums">{formatCurrency(printableReceipt.grandTotalAmount)}</span>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Demo Booking Details Modal */}
+      <Modal
+        isOpen={Boolean(selectedDemoBooking)}
+        onClose={() => setSelectedDemoBooking(null)}
         title="Demo Booking Details"
         description="Frontend booking record preview only."
         footer={
-          selectedBooking ? (
+          selectedDemoBooking ? (
             <>
               <Button
                 variant="outline"
                 size="sm"
                 onClick={() => {
-                  const targetId = selectedBooking.parkingId;
-                  setSelectedBooking(null);
+                  const targetId = selectedDemoBooking.parkingId;
+                  setSelectedDemoBooking(null);
                   navigate(`/driver/parking/${targetId}`);
                 }}
               >
@@ -330,7 +820,7 @@ export function MyBookings() {
               <Button
                 variant="primary"
                 size="sm"
-                onClick={() => setSelectedBooking(null)}
+                onClick={() => setSelectedDemoBooking(null)}
               >
                 Close
               </Button>
@@ -338,45 +828,39 @@ export function MyBookings() {
           ) : null
         }
       >
-        {selectedBooking && (
+        {selectedDemoBooking && (
           <div className="space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3 className="text-base font-extrabold text-[var(--spotza-deep-forest)]">
-                  {selectedBooking.parkingName}
+                  {selectedDemoBooking.parkingName}
                 </h3>
                 <p className="mt-0.5 text-xs text-[var(--spotza-text-secondary)]">
-                  {selectedBooking.address}
+                  {selectedDemoBooking.address}
                 </p>
               </div>
-              <Badge variant={getBookingBadgeVariant(selectedBooking.status)}>
-                {selectedBooking.statusLabel}
+              <Badge variant={getBookingBadgeVariant(selectedDemoBooking.status)}>
+                {selectedDemoBooking.statusLabel}
               </Badge>
             </div>
 
             <div className="space-y-2.5 rounded-xl bg-[var(--spotza-warm-white)] p-4 text-sm">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[var(--spotza-text-secondary)]">
-                  Demo Date
-                </span>
+                <span className="text-[var(--spotza-text-secondary)]">Demo Date</span>
                 <span className="font-semibold text-[var(--spotza-deep-forest)]">
-                  {selectedBooking.dateLabel}
+                  {selectedDemoBooking.dateLabel}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[var(--spotza-text-secondary)]">
-                  Time Window
-                </span>
+                <span className="text-[var(--spotza-text-secondary)]">Time Window</span>
                 <span className="font-semibold tabular-nums text-[var(--spotza-deep-forest)]">
-                  {selectedBooking.timeRangeLabel}
+                  {selectedDemoBooking.timeRangeLabel}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[var(--spotza-text-secondary)]">
-                  Duration
-                </span>
+                <span className="text-[var(--spotza-text-secondary)]">Duration</span>
                 <span className="font-semibold tabular-nums text-[var(--spotza-deep-forest)]">
-                  {selectedBooking.durationLabel}
+                  {selectedDemoBooking.durationLabel}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2">
@@ -385,15 +869,13 @@ export function MyBookings() {
                   Vehicle
                 </span>
                 <span className="font-semibold text-[var(--spotza-deep-forest)]">
-                  {selectedBooking.vehicleLabel}
+                  {selectedDemoBooking.vehicleLabel}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[var(--spotza-text-secondary)]">
-                  Demo Rate
-                </span>
+                <span className="text-[var(--spotza-text-secondary)]">Demo Rate</span>
                 <span className="font-semibold tabular-nums text-[var(--spotza-deep-forest)]">
-                  {formatCurrency(selectedBooking.hourlyRate)}/hr
+                  {formatCurrency(selectedDemoBooking.hourlyRate)}/hr
                 </span>
               </div>
               <Divider spacing="sm" />
@@ -402,21 +884,10 @@ export function MyBookings() {
                   Estimated Total
                 </span>
                 <span className="text-lg font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
-                  {formatCurrency(selectedBooking.estimatedTotal)}
+                  {formatCurrency(selectedDemoBooking.estimatedTotal)}
                 </span>
               </div>
             </div>
-
-            {selectedBooking.notes && (
-              <p className="text-xs leading-relaxed text-[var(--spotza-text-secondary)]">
-                {selectedBooking.notes}
-              </p>
-            )}
-
-            <Alert variant="warning" title="Live Booking Actions Deferred">
-              Check-in codes, live cancellations, and payment receipts are not
-              connected in Structure 03.
-            </Alert>
           </div>
         )}
       </Modal>

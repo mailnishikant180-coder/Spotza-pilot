@@ -25,6 +25,7 @@ import {
   Container,
   EmptyState,
   FacilityEditorModal,
+  FacilityOperationsPanel,
   FacilityStatusBadge,
   Input,
   Modal,
@@ -226,14 +227,6 @@ export function OwnerDashboard({
     () => ownerListings.reduce((sum, item) => sum + item.monthlyEstimate, 0),
     [ownerListings]
   );
-
-  const bundleTitleByListingId = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const bundle of liveBundles) {
-      map.set(bundle.listing.id, bundle.listing.title);
-    }
-    return map;
-  }, [liveBundles]);
 
   const handleTabChange = (tab: OwnerDashboardTab) => {
     setActiveTab(tab);
@@ -819,102 +812,50 @@ export function OwnerDashboard({
       {activeTab === 'bookings' && (
         <section
           aria-label="Owner booking records"
-          className="grid gap-4 md:grid-cols-2"
+          className="space-y-4"
         >
           {isLiveBackend ? (
-            liveBookings.length === 0 ? (
-              <div className="md:col-span-2">
-                <EmptyState
-                  title="No bookings on your facilities yet"
-                  description="Once drivers reserve your approved parking spaces, bookings will appear here in real time."
-                />
-              </div>
-            ) : (
-              liveBookings.map((booking) => (
+            <FacilityOperationsPanel
+              bundles={liveBundles}
+              bookings={liveBookings}
+              onBookingUpdated={loadOwnerLiveData}
+            />
+          ) : (
+            <div className="grid gap-4 md:grid-cols-2">
+              {demoOwnerBookings.map((booking) => (
                 <Card
                   key={booking.id}
                   header={
                     <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <p className="font-mono text-xs text-[var(--spotza-text-secondary)]">
-                          {booking.bookingReference}
-                        </p>
-                        <h2 className="text-base font-bold text-[var(--spotza-deep-forest)]">
-                          {bundleTitleByListingId.get(booking.listingId) ??
-                            'Parking Facility'}
-                        </h2>
-                      </div>
+                      <h2 className="text-base font-bold text-[var(--spotza-deep-forest)]">
+                        {booking.spaceName}
+                      </h2>
                       <Badge
                         variant={
-                          booking.bookingStatus === 'confirmed' ||
-                          booking.bookingStatus === 'active' ||
-                          booking.bookingStatus === 'completed'
+                          booking.status === 'active'
                             ? 'success'
-                            : booking.bookingStatus === 'cancelled' ||
-                                booking.bookingStatus === 'expired'
-                              ? 'error'
-                              : 'warning'
+                            : booking.status === 'upcoming'
+                              ? 'info'
+                              : 'default'
                         }
                       >
-                        {booking.bookingStatus}
+                        {booking.statusLabel}
                       </Badge>
                     </div>
                   }
                 >
-                  <div className="space-y-1.5 text-xs text-[var(--spotza-text-secondary)]">
-                    <p>
-                      {new Date(booking.startDatetime).toLocaleString()} –{' '}
-                      {new Date(booking.endDatetime).toLocaleString()}
-                    </p>
-                    <div className="flex items-center justify-between pt-1">
-                      <span>
-                        Vehicle: {booking.vehicleCategory} · Payment:{' '}
-                        <strong className="text-[var(--spotza-deep-forest)]">
-                          {booking.paymentStatus}
-                        </strong>
-                      </span>
-                      <span className="text-sm font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
-                        {formatCurrency(booking.totalAmount, booking.currency)}
-                      </span>
-                    </div>
+                  <div className="flex items-center justify-between text-xs text-[var(--spotza-text-secondary)]">
+                    <span>
+                      {booking.dateLabel} · {booking.timeRangeLabel} (
+                      {booking.vehicleCategoryLabel})
+                    </span>
+                    <span className="text-sm font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
+                      Est. ${booking.estimatedPayout.toFixed(2)}
+                    </span>
                   </div>
                 </Card>
-              ))
-            )
-          ) : (
-            demoOwnerBookings.map((booking) => (
-              <Card
-                key={booking.id}
-                header={
-                  <div className="flex items-center justify-between gap-2">
-                    <h2 className="text-base font-bold text-[var(--spotza-deep-forest)]">
-                      {booking.spaceName}
-                    </h2>
-                    <Badge
-                      variant={
-                        booking.status === 'active'
-                          ? 'success'
-                          : booking.status === 'upcoming'
-                            ? 'info'
-                            : 'default'
-                      }
-                    >
-                      {booking.statusLabel}
-                    </Badge>
-                  </div>
-                }
-              >
-                <div className="flex items-center justify-between text-xs text-[var(--spotza-text-secondary)]">
-                  <span>
-                    {booking.dateLabel} · {booking.timeRangeLabel} (
-                    {booking.vehicleCategoryLabel})
-                  </span>
-                  <span className="text-sm font-extrabold tabular-nums text-[var(--spotza-deep-forest)]">
-                    Est. ${booking.estimatedPayout.toFixed(2)}
-                  </span>
-                </div>
-              </Card>
-            ))
+              ))}
+            </div>
           )}
         </section>
       )}

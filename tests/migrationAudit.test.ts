@@ -124,12 +124,17 @@ describe('SPOTZA SQL Migration Sequence, RLS & Security Audit', () => {
     expect(m0014).toContain('REVOKE ALL ON FUNCTION public.attach_ev_charger_to_booking(UUID, UUID, NUMERIC) FROM PUBLIC;');
 
     const dbTypes = readFileSync(join(process.cwd(), 'src', 'types', 'database.ts'), 'utf8');
-    expect(dbTypes).toContain('ifsc_or_routing: string | null;');
-    expect(dbTypes).toContain('is_verified: boolean;');
-    expect(dbTypes).toContain('reference_id: string;');
-    expect(dbTypes).toContain('net_owner_cash: number;');
-    expect(dbTypes).not.toContain('requested_amount: number;');
-    expect(dbTypes).not.toContain('cash_expected_amount: number;');
+    const payoutStart = dbTypes.indexOf('export type PayoutAccountRow');
+    const payoutEnd = dbTypes.indexOf('export type ManualBypassAuditRow');
+    expect(payoutStart).toBeGreaterThan(-1);
+    expect(payoutEnd).toBeGreaterThan(payoutStart);
+    const payoutSection = dbTypes.slice(payoutStart, payoutEnd);
+    expect(payoutSection).toContain('ifsc_or_routing: string | null;');
+    expect(payoutSection).toContain('is_verified: boolean;');
+    expect(payoutSection).toContain('reference_id: string;');
+    expect(payoutSection).toContain('net_owner_cash: number;');
+    expect(payoutSection).not.toContain('requested_amount: number;');
+    expect(payoutSection).not.toContain('cash_expected_amount: number;');
   });
 
   it('enforces single Principal Admin IAM, identity isolation, immutable audit trail, and 0016 RLS remediation in 0018', () => {
@@ -161,5 +166,82 @@ describe('SPOTZA SQL Migration Sequence, RLS & Security Audit', () => {
       /CREATE\s+POLICY[\s\S]{0,200}?FOR\s+INSERT[\s\S]{0,200}?\bUSING\s*\(/i;
     expect(invalidInsertPolicy.test(m0018)).toBe(false);
   });
-});
 
+  it('remediates Chunk 2B scope, role-deletion, FK, and flat is_admin bypasses in 0019 and unifies Edge IAM', () => {
+    const m0019 = readMigration('0019_');
+    expect(m0019).toContain('DROP POLICY IF EXISTS "user_roles_delete_non_admin" ON public.user_roles;');
+    expect(m0019).toContain("AND role IN ('individual_owner', 'business_partner')");
+    expect(m0019).toContain('public.has_scoped_admin_for_listing(');
+    expect(m0019).toContain('public.has_scoped_admin_for_partner(');
+    expect(m0019).toContain('p_scope_type TEXT');
+    expect(m0019).toContain('p_scope_values TEXT[]');
+    expect(m0019).toContain('REFERENCES public.bookings(id)');
+    expect(m0019).toContain("CHECK (submitted_by_role IN ('driver', 'owner', 'operator', 'staff', 'admin'))");
+
+    // Must not keep flat `OR public.is_admin()` bypasses in 0019 executable SQL
+    const executableSql = m0019
+      .split('\n')
+      .filter((line) => !line.trimStart().startsWith('--'))
+      .join('\n');
+    expect(executableSql).not.toContain('OR public.is_admin()');
+    expect(executableSql).not.toContain('OR p_scope_value IS NULL');
+
+    const invalidInsertPolicy =
+      /CREATE\s+POLICY[\s\S]{0,200}?FOR\s+INSERT[\s\S]{0,200}?\bUSING\s*\(/i;
+    expect(invalidInsertPolicy.test(m0019)).toBe(false);
+
+    const edgeIam = readFileSync(
+      join(process.cwd(), 'supabase', 'functions', 'admin-iam', 'index.ts'),
+      'utf8'
+    );
+    expect(edgeIam).toContain('adminIamCore.ts');
+    expect(edgeIam).toContain('supabaseAdminStore.ts');
+    expect(edgeIam).not.toContain("'Access-Control-Allow-Origin': '*'");
+  });
+
+  it('enforces 4-digit gate OTPs, 5-attempt lockout, 10-min grace + 1.10x overtime, manual bypass audit, and webhook Edge verification in 0020', () => {
+    const expectedPrefixes = Array.from({ length: 20 }, (_, idx) =>
+      String(idx + 1).padStart(4, '0')
+    );
+    for (const prefix of expectedPrefixes) {
+      expect(files.some((f) => f.startsWith(`${prefix}_`))).toBe(true);
+    }
+
+    const m0020 = readMigration('0020_');
+    expect(m0020).toContain('CREATE OR REPLACE FUNCTION public.assign_booking_gate_otps');
+    expect(m0020).toContain('CREATE OR REPLACE FUNCTION public.confirm_pay_at_facility');
+    expect(m0020).toContain('CREATE OR REPLACE FUNCTION public.verify_gate_otp');
+    expect(m0020).toContain('CREATE OR REPLACE FUNCTION public.perform_manual_gate_bypass');
+    expect(m0020).toContain('CREATE OR REPLACE FUNCTION public.mark_cash_payment_collected');
+    expect(m0020).toContain('CREATE OR REPLACE FUNCTION public.admin_review_listing');
+    expect(m0020).toContain('CREATE OR REPLACE FUNCTION public.admin_review_refund_request');
+
+    expect(m0020).toContain("p_otp !~ '^\\d{4}$'");
+    expect(m0020).toContain('v_next_attempts >= 5');
+    expect(m0020).toContain("INTERVAL '15 minutes'");
+    expect(m0020).toContain('v_overstay_mins > 10');
+    expect(m0020).toContain('v_hourly_rate * 1.10');
+    expect(m0020).toContain('business_partner_flagged');
+    expect(m0020).toContain('central_admin_flagged');
+    expect(m0020).toContain('SET search_path = pg_catalog, public');
+
+    const executableSql = m0020
+      .split('\n')
+      .filter((line) => !line.trimStart().startsWith('--'))
+      .join('\n');
+    expect(executableSql).not.toContain('OR public.is_admin()');
+
+    const invalidInsertPolicy =
+      /CREATE\s+POLICY[\s\S]{0,200}?FOR\s+INSERT[\s\S]{0,200}?\bUSING\s*\(/i;
+    expect(invalidInsertPolicy.test(m0020)).toBe(false);
+
+    const webhookEdge = readFileSync(
+      join(process.cwd(), 'supabase', 'functions', 'payment-webhook', 'index.ts'),
+      'utf8'
+    );
+    expect(webhookEdge).toContain('verifyWebhookHmacSignature');
+    expect(webhookEdge).toContain('process_payment_webhook_event');
+    expect(webhookEdge).toContain('assign_booking_gate_otps');
+    expect(webhookEdge).not.toContain("'Access-Control-Allow-Origin': '*'");
+  });
+});

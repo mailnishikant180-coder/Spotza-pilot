@@ -251,7 +251,39 @@ export function ParkingDetails() {
               </Alert>
             )}
 
-            <div className="pt-2">
+            {typeof liveListing.hourly_base_rate === 'number' && (
+              <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-warm-white)] px-4 py-3 text-sm">
+                <div>
+                  <span className="text-xs text-[var(--spotza-text-secondary)]">Hourly Rate: </span>
+                  <strong className="text-[var(--spotza-deep-forest)]">
+                    {formatCurrency(Number(liveListing.hourly_base_rate), liveListing.currency === 'USD' ? 'USD' : 'INR')}/hr
+                  </strong>
+                </div>
+                {typeof liveListing.daily_base_rate === 'number' && (
+                  <div>
+                    <span className="text-xs text-[var(--spotza-text-secondary)]">Daily Cap: </span>
+                    <strong className="text-[var(--spotza-deep-forest)]">
+                      {formatCurrency(Number(liveListing.daily_base_rate), liveListing.currency === 'USD' ? 'USD' : 'INR')}/day
+                    </strong>
+                  </div>
+                )}
+                {liveListing.has_ev_charging && (
+                  <Badge variant="success" showIcon={false}>
+                    EV Charging ({liveListing.available_ev_charger_count}/{liveListing.ev_charger_count} ready)
+                  </Badge>
+                )}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-3 pt-2">
+              <Button
+                variant="primary"
+                size="sm"
+                rightIcon={<ArrowRight className="h-4 w-4" />}
+                onClick={() => navigate(`/driver/parking/${liveListing.listing_id}/preview`)}
+              >
+                Book Parking Space
+              </Button>
               <Button
                 variant="outline"
                 size="sm"

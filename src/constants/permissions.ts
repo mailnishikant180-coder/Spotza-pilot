@@ -1,5 +1,5 @@
 import type { User } from '@supabase/supabase-js';
-import type { UserRole } from '@/src/types/account';
+import type { UserRole } from '../types/account.ts';
 
 /**
  * Agreed SPOTZA Administrative Hierarchy (highest privilege to lowest).
@@ -439,13 +439,9 @@ export function resolveVerifiedAdminAccessContext(params: {
 
   const effectivePermissions = isPrincipal
     ? ADMIN_TIER_PERMISSIONS.principal_admin
-    : activeAssignments.length > 0
-      ? activeAssignments
-          .filter((a) => a.allowed_actions.length > 0)
-          .map((a) => ADMIN_MODULE_TO_PERMISSION[a.module_key])
-      : ADMIN_TIER_PERMISSIONS[adminAccount.tier].filter(
-          (perm) => perm !== 'admin.iam.manage'
-        );
+    : activeAssignments
+        .filter((a) => a.allowed_actions.length > 0)
+        .map((a) => ADMIN_MODULE_TO_PERMISSION[a.module_key]);
 
   return {
     hasAdminAccess: true,
@@ -629,12 +625,18 @@ export function hasVerifiedAdminModuleAction(
 
   if (
     assignment.scope_type === 'global' ||
-    assignment.scope_type === 'all_facilities' ||
-    !scopeValue
+    assignment.scope_type === 'all_facilities'
   ) {
     return true;
   }
 
-  return assignment.scope_values.includes(scopeValue);
+  if (!scopeValue || !scopeValue.trim()) {
+    return false;
+  }
+
+  const normalizedTarget = scopeValue.trim().toLowerCase();
+  return assignment.scope_values.some(
+    (v) => v.trim().toLowerCase() === normalizedTarget
+  );
 }
 

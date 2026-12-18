@@ -827,5 +827,100 @@ describe('SPOTZA Chunk 2B — Principal Admin IAM Security & Access Control Suit
       ],
     });
     expect(delegAllowed.allowed).toBe(true);
+
+    // Non-Principal admin with zero active assignments MUST fail closed with empty permissions (no tier fallback)
+    const emptyAssignmentsAdmin = resolveVerifiedAdminAccessContext({
+      authUser: { id: 'usr-3', app_metadata: { session_version: 1 } } as never,
+      enabledRoles: ['admin'],
+      adminAccount: {
+        id: 'adm-3',
+        user_id: 'usr-3',
+        admin_email: 'csuite.noassign@spotza.in',
+        full_name: 'Unassigned C-Suite',
+        tier: 'c_suite_master_admin',
+        status: 'active',
+        is_bootstrap_founder: false,
+        department: null,
+        session_version: 1,
+        can_delegate: false,
+        max_delegable_tier: null,
+      },
+      assignments: [],
+      isLiveBackend: true,
+    });
+    expect(emptyAssignmentsAdmin.permissions).toEqual([]);
+    expect(
+      hasVerifiedAdminModuleAction(emptyAssignmentsAdmin, 'facilities', 'view', 'Delhi NCR')
+    ).toBe(false);
+
+    // Scoped assignment MUST fail closed when scopeValue is omitted or empty
+    expect(
+      hasVerifiedAdminModuleAction(scopedHeadCtx, 'facilities', 'view')
+    ).toBe(false);
+    expect(
+      hasVerifiedAdminModuleAction(scopedHeadCtx, 'facilities', 'view', '   ')
+    ).toBe(false);
+  });
+
+  it('rejects stale tokens missing session_version claim when DB session_version > 1', async () => {
+    const harness = createInMemoryIamStore();
+    await bootstrapPrincipalAdmin(harness.store, envCfg, {
+      bootstrapSecretHeader: BOOTSTRAP_SECRET,
+    });
+    const founderToken = harness.tokenForEmail(FOUNDER_EMAIL);
+
+    const created = await provisionAdminAccount(harness.store, founderToken, {
+      email: 'ops.missingclaim@spotza.in',
+      fullName: 'Ops Missing Claim',
+      tier: 'admin',
+      assignments: [
+        {
+          module_key: 'bookings',
+          allowed_actions: ['view'],
+          scope_type: 'all_facilities',
+          scope_values: [],
+          can_delegate: false,
+          delegatable_actions: [],
+          is_active: true,
+        },
+      ],
+    });
+    expect(created.body.ok).toBe(true);
+    const staffId = created.body.ok ? created.body.data.admin.id : '';
+
+    await updateAdminPermissions(harness.store, founderToken, {
+      targetAdminId: staffId,
+      assignments: [
+        {
+          module_key: 'bookings',
+          allowed_actions: ['view', 'edit'],
+          scope_type: 'all_facilities',
+          scope_values: [],
+          can_delegate: false,
+          delegatable_actions: [],
+          is_active: true,
+        },
+      ],
+      reason: 'Bump session version to 2',
+    });
+
+    const staffRecord = harness.adminAccounts.find((a) => a.id === staffId)!;
+    const noClaimToken = 'stale:no-claim';
+    harness.authUsers.set(`${staffRecord.user_id}::noclaim`, {
+      id: staffRecord.user_id,
+      email: staffRecord.admin_email,
+      app_metadata: {},
+    });
+    harness.tokensToUserId.set(noClaimToken, `${staffRecord.user_id}::noclaim`);
+
+    const authCheck = await authenticateAdminActor(
+      harness.store,
+      `Bearer ${noClaimToken}`
+    );
+    expect(authCheck.ok).toBe(false);
+    if (!authCheck.ok && !authCheck.response.body.ok) {
+      expect(authCheck.response.body.error.code).toBe('STALE_SESSION_REVOKED');
+    }
   });
 });
+

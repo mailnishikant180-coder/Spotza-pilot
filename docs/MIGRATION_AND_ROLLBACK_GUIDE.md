@@ -1,4 +1,4 @@
-# SPOTZA — Database Migration & Rollback Guide (`0001` – `0015`)
+# SPOTZA — Database Migration & Rollback Guide (`0001` – `0020`)
 
 > **Important**: Never run migrations directly against a production database without first creating a full snapshot/backup and verifying on staging.
 
@@ -6,7 +6,7 @@
 
 ## 1. Pre-Migration Backup (Mandatory)
 
-Using Supabase CLI or `pg_dump` before applying `0010`–`0015`:
+Using Supabase CLI or `pg_dump` before applying `0010`–`0020`:
 
 ```bash
 # Example logical backup (replace connection string from your secure vault)
@@ -19,7 +19,7 @@ In Supabase Dashboard: **Database → Backups → Create Manual Backup** (if ava
 
 ## 2. Ordered Migration Execution Sequence
 
-Existing migrations `0001`–`0009` must remain intact for databases where they have already run. Apply new migrations strictly in order:
+Existing migrations `0001`–`0018` must remain intact for databases where they have already run. Apply new migrations strictly in order:
 
 ```text
 0001_initial_schema.sql
@@ -37,13 +37,20 @@ Existing migrations `0001`–`0009` must remain intact for databases where they 
 0013_ev_charging_architecture_and_discovery.sql
 0014_remediation_parity_ev_and_webhook_guards.sql
 0015_multiday_availability_validation.sql
+0016_gate_operations_and_otp.sql
+0017_fix_rbac_and_staff_policies.sql
+0018_principal_admin_iam.sql
+0019_chunk2b_security_remediation.sql
+0020_gate_operations_overtime_and_refunds.sql
 ```
 
-Via Supabase CLI (staging first):
+Via Supabase CLI (staging first), followed by Edge Function deployment:
 
 ```bash
 supabase link --project-ref <staging-project-ref>
 supabase db push
+supabase functions deploy admin-iam
+supabase functions deploy payment-webhook
 ```
 
 ---
@@ -86,9 +93,38 @@ ORDER BY ordinal_position;
 
 ---
 
-## 4. Safe Rollback Procedures (Reverse Order: `0014` → `0010`)
+## 4. Safe Rollback Procedures (Reverse Order: `0020` → `0010`)
 
 Rollback scripts below revert the additive structures and RPCs cleanly without dropping core user/property/booking tables created in `0001`–`0009`.
+
+### Rollback `0020` (Gate OTPs, Overtime Billing, Manual Bypass & Admin Review RPCs)
+
+```sql
+BEGIN;
+
+DROP FUNCTION IF EXISTS public.admin_review_refund_request(UUID, TEXT, TEXT);
+DROP FUNCTION IF EXISTS public.admin_review_listing(UUID, TEXT, TEXT);
+DROP FUNCTION IF EXISTS public.mark_cash_payment_collected(UUID);
+DROP FUNCTION IF EXISTS public.perform_manual_gate_bypass(UUID, TEXT, TEXT, TEXT, TEXT, TEXT);
+DROP FUNCTION IF EXISTS public.verify_gate_otp(UUID, TEXT, TEXT);
+DROP FUNCTION IF EXISTS public.confirm_pay_at_facility(UUID);
+DROP FUNCTION IF EXISTS public.assign_booking_gate_otps(UUID);
+
+COMMIT;
+```
+
+### Rollback `0019` (Scoped Admin Helpers & Staff Role Reconciliation)
+
+```sql
+BEGIN;
+
+-- Re-apply 0018/0016 policies if reverting scoped admin checks;
+-- do not drop core IAM tables in 0018 if admin accounts already exist.
+DROP FUNCTION IF EXISTS public.has_scoped_admin_for_partner(TEXT, TEXT, UUID);
+DROP FUNCTION IF EXISTS public.has_scoped_admin_for_listing(TEXT, TEXT, UUID);
+
+COMMIT;
+```
 
 ### Rollback `0014` (Parity Guards, Payout Self-Verify Lock & EV Attachment RPC)
 
@@ -173,8 +209,16 @@ DROP TRIGGER IF EXISTS trg_parking_listings_owner_immutable ON public.parking_li
 DROP TRIGGER IF EXISTS trg_parking_properties_owner_immutable ON public.parking_properties;
 DROP FUNCTION IF EXISTS public.prevent_non_admin_owner_transfer();
 
--- Note: Only re-apply NOT NULL on bookings.vehicle_id if no NULL rows were inserted:
--- ALTER TABLE public.bookings ALTER COLUMN vehicle_id SET NOT NULL;
-
 COMMIT;
 ```
+
+---
+
+## 5. Nehru Place Pilot Readiness Checklist (Target: 15 January 2027 → Kalkaji Phase 2)
+
+1. Push migrations `0001`–`0020` to staging Supabase project (`supabase db push`).
+2. Deploy `admin-iam` and `payment-webhook` Edge Functions (`supabase functions deploy`) with `SUPABASE_SERVICE_ROLE_KEY`, `ALLOWED_CORS_ORIGINS`, and gateway webhook secrets configured.
+3. Bootstrap single Principal Admin (`mail.nishikant180@gmail.com`) and verify scoped admin delegation via `AdminDashboard`.
+4. Configure live payment provider keys (`RAZORPAY_WEBHOOK_SECRET` / `STRIPE_WEBHOOK_SECRET` and `VITE_SPOTZA_PAYMENT_PROVIDER`), or operate initial Nehru Place lots with Pay-at-Facility + 4-digit Entry/Exit OTP workflows.
+5. Verify `/api/health` returns `200 OK`, approve Nehru Place commercial parking listings via scoped `admin_review_listing`, and test end-to-end Entry OTP, Exit OTP (10-min grace + 1.10x overtime), and Audited Manual Bypass on staging.
+

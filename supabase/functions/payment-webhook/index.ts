@@ -1,78 +1,151 @@
 /**
- * SPOTZA — Supabase Edge Function: Secure Webhook Processor Entry Point
- * Architecture Reference (`supabase/functions/payment-webhook/index.ts`)
+ * SPOTZA — Supabase Edge Function: Verified Payment Webhook Processor
+ * Deploy with: `supabase functions deploy payment-webhook`
  *
- * Deployment Note:
- * This file documents the production Edge Function implementation that should be
- * deployed to Supabase Functions using `supabase functions deploy payment-webhook`.
- * It uses Deno runtime imports and Deno.env.get() for server secrets.
+ * Uses Web Crypto HMAC-SHA256 verification (`webhookProcessor.ts`) to fail closed
+ * on missing secrets or invalid signatures, then executes `process_payment_webhook_event`
+ * and assigns single-use 4-digit gate Entry/Exit OTPs upon confirmation.
  */
+import { serve } from 'https://deno.land/std@0.177.0/http/server.ts';
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import {
+  sha256Hex,
+  verifyWebhookHmacSignature,
+  type SupportedWebhookProvider,
+} from '../../../src/services/payments/webhookProcessor.ts';
 
-/*
-import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? '';
+const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+const RAZORPAY_WEBHOOK_SECRET = (Deno.env.get('RAZORPAY_WEBHOOK_SECRET') ?? '').trim();
+const STRIPE_WEBHOOK_SECRET = (Deno.env.get('STRIPE_WEBHOOK_SECRET') ?? '').trim();
+const CUSTOM_PARTNER_WEBHOOK_SECRET = (
+  Deno.env.get('CUSTOM_PARTNER_WEBHOOK_SECRET') ?? ''
+).trim();
 
-const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
-const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-const RAZORPAY_WEBHOOK_SECRET = Deno.env.get("RAZORPAY_WEBHOOK_SECRET") ?? "";
-const STRIPE_WEBHOOK_SECRET = Deno.env.get("STRIPE_WEBHOOK_SECRET") ?? "";
+function jsonResponse(status: number, payload: unknown) {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
 
-const supabaseAdmin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
-  auth: { persistSession: false },
-});
+function parseProvider(pathname: string): SupportedWebhookProvider {
+  const segment = (pathname.split('/').filter(Boolean).pop() ?? '').toLowerCase();
+  if (segment === 'stripe') return 'stripe';
+  if (segment === 'razorpay') return 'razorpay';
+  return 'custom_partner';
+}
+
+function resolveWebhookSecret(provider: SupportedWebhookProvider): string {
+  if (provider === 'stripe') return STRIPE_WEBHOOK_SECRET;
+  if (provider === 'razorpay') return RAZORPAY_WEBHOOK_SECRET;
+  return CUSTOM_PARTNER_WEBHOOK_SECRET;
+}
+
+function extractSignatureHeader(
+  req: Request,
+  provider: SupportedWebhookProvider
+): string | null {
+  if (provider === 'stripe') return req.headers.get('stripe-signature');
+  if (provider === 'razorpay') return req.headers.get('x-razorpay-signature');
+  return req.headers.get('x-webhook-signature');
+}
 
 serve(async (req: Request) => {
-  if (req.method !== "POST") {
-    return new Response(JSON.stringify({ error: "Method not allowed" }), {
-      status: 405,
-      headers: { "Content-Type": "application/json" },
+  if (req.method !== 'POST') {
+    return jsonResponse(405, { ok: false, error: 'Method not allowed' });
+  }
+
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+    return jsonResponse(503, {
+      ok: false,
+      error: 'Supabase service configuration is missing for webhook verification.',
     });
   }
 
-  const url = new URL(req.url);
-  const pathParts = url.pathname.split("/");
-  const providerParam = pathParts[pathParts.length - 1]?.toLowerCase();
-  
-  const provider = 
-    providerParam === "stripe" ? "stripe" :
-    providerParam === "razorpay" ? "razorpay" : "custom_partner";
-
-  const signatureHeader = 
-    provider === "stripe" ? req.headers.get("stripe-signature") :
-    provider === "razorpay" ? req.headers.get("x-razorpay-signature") :
-    req.headers.get("x-webhook-signature");
+  const provider = parseProvider(new URL(req.url).pathname);
+  const webhookSecret = resolveWebhookSecret(provider);
+  if (!webhookSecret) {
+    return jsonResponse(503, {
+      ok: false,
+      error: `Webhook secret for ${provider} is not configured.`,
+    });
+  }
 
   const rawBody = await req.text();
-  let payload: any;
-  try {
-    payload = JSON.parse(rawBody);
-  } catch {
-    return new Response(JSON.stringify({ error: "Invalid JSON payload" }), {
-      status: 400,
-      headers: { "Content-Type": "application/json" },
+  const signatureHeader = extractSignatureHeader(req, provider);
+  const signatureValid = await verifyWebhookHmacSignature({
+    rawBody,
+    signatureHeader,
+    webhookSecret,
+  });
+
+  if (!signatureValid) {
+    return jsonResponse(401, {
+      ok: false,
+      error: 'INVALID_SIGNATURE',
+      message: 'Webhook HMAC signature verification failed.',
     });
   }
 
-  const webhookSecret = 
-    provider === "stripe" ? STRIPE_WEBHOOK_SECRET :
-    provider === "razorpay" ? RAZORPAY_WEBHOOK_SECRET : "";
+  let payload: Record<string, unknown>;
+  try {
+    payload = JSON.parse(rawBody) as Record<string, unknown>;
+  } catch {
+    return jsonResponse(400, { ok: false, error: 'Invalid JSON webhook payload.' });
+  }
 
-  // Extract common fields depending on provider event structure
-  const eventId = payload.id || payload.event_id || `evt_${Date.now()}`;
-  const eventType = payload.event || payload.type || "payment.event";
-  const orderId = payload.order_id || payload?.data?.object?.metadata?.order_id || payload?.payload?.payment?.entity?.order_id;
-  const providerPaymentId = payload.payment_id || payload?.data?.object?.id || payload?.payload?.payment?.entity?.id;
-  
-  const amount = Number(payload.amount || payload?.data?.object?.amount || 0) / (provider === "stripe" ? 100 : 1);
-  const currency = (payload.currency || payload?.data?.object?.currency || "INR").toUpperCase();
+  const payloadSha256 = await sha256Hex(rawBody);
+  const eventId = String(payload.id ?? payload.event_id ?? '');
+  const eventType = String(payload.event ?? payload.type ?? 'payment.event');
 
-  const targetPaymentStatus = 
-    eventType.includes("captured") || eventType.includes("succeeded") ? "captured" :
-    eventType.includes("failed") ? "failed" :
-    eventType.includes("expired") ? "expired" : "processing";
+  const paymentEntity = (
+    (payload.payload as Record<string, unknown> | undefined)?.payment as
+      | Record<string, unknown>
+      | undefined
+  )?.entity as Record<string, unknown> | undefined;
+  const stripeObj = (payload.data as Record<string, unknown> | undefined)?.object as
+    | Record<string, unknown>
+    | undefined;
+  const stripeMeta = stripeObj?.metadata as Record<string, unknown> | undefined;
 
-  // Invoke secure service_role RPC `process_payment_webhook_event`
-  const { data, error } = await supabaseAdmin.rpc("process_payment_webhook_event", {
+  const orderId = String(
+    payload.order_id ?? stripeMeta?.order_id ?? paymentEntity?.order_id ?? ''
+  ).trim();
+  const providerPaymentId = String(
+    payload.payment_id ?? stripeObj?.id ?? paymentEntity?.id ?? ''
+  ).trim() || null;
+
+  if (!eventId || !orderId) {
+    return jsonResponse(400, {
+      ok: false,
+      error: 'Webhook payload missing required eventId or orderId.',
+    });
+  }
+
+  const rawAmount = Number(
+    payload.amount ?? stripeObj?.amount ?? paymentEntity?.amount ?? 0
+  );
+  const amount = provider === 'custom_partner' ? rawAmount : rawAmount / 100;
+  const currency = String(
+    payload.currency ?? stripeObj?.currency ?? paymentEntity?.currency ?? 'INR'
+  ).toUpperCase();
+
+  const lowerType = eventType.toLowerCase();
+  const targetPaymentStatus =
+    lowerType.includes('captured') || lowerType.includes('succeeded')
+      ? 'captured'
+      : lowerType.includes('failed')
+        ? 'failed'
+        : lowerType.includes('expired')
+          ? 'expired'
+          : 'processing';
+
+  const supabaseAdmin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+
+  const { data, error } = await supabaseAdmin.rpc('process_payment_webhook_event', {
     p_provider: provider,
     p_event_id: eventId,
     p_event_type: eventType,
@@ -81,32 +154,33 @@ serve(async (req: Request) => {
     p_target_payment_status: targetPaymentStatus,
     p_amount: amount,
     p_currency: currency,
-    p_signature_verified: true, // Verified by Edge Function adapter prior to RPC invocation
-    p_payload_sha256: "", // Computed inside RPC or passed
+    p_signature_verified: true,
+    p_payload_sha256: payloadSha256,
     p_raw_payload: payload,
   });
 
   if (error) {
-    return new Response(JSON.stringify({ error: error.message }), {
-      status: 500,
-      headers: { "Content-Type": "application/json" },
+    return jsonResponse(500, { ok: false, error: error.message });
+  }
+
+  const result = (data as Array<Record<string, unknown>> | null)?.[0];
+  if (!result || result.ok !== true) {
+    return jsonResponse(400, {
+      ok: false,
+      error: String(result?.error_message ?? 'Webhook state transition rejected.'),
     });
   }
 
-  const result = data?.[0];
-  if (!result || !result.ok) {
-    return new Response(JSON.stringify({ error: result?.error_message || "Webhook processing failed" }), {
-      status: 400,
-      headers: { "Content-Type": "application/json" },
+  if (result.booking_id && targetPaymentStatus === 'captured') {
+    await supabaseAdmin.rpc('assign_booking_gate_otps', {
+      p_booking_id: String(result.booking_id),
     });
   }
 
-  return new Response(JSON.stringify({ received: true, status: result.processing_status }), {
-    status: 200,
-    headers: { "Content-Type": "application/json" },
+  return jsonResponse(200, {
+    ok: true,
+    received: true,
+    processingStatus: result.processing_status,
+    bookingId: result.booking_id ?? null,
   });
 });
-*/
-
-export const EDGE_FUNCTION_ARCHITECTURE_NOTE =
-  'Supabase Edge Function architecture defined in supabase/functions/payment-webhook/index.ts template.';

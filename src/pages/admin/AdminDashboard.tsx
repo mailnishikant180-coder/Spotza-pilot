@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
@@ -23,11 +23,32 @@ import {
   Button,
   Card,
   Container,
+  EmptyState,
   Input,
+  Select,
 } from '@/src/components';
 import { ADMIN_ROUTES, AUTH_ROUTES } from '@/src/constants/routes';
+import { formatCurrency as formatCurrencyStrict } from '@/src/pages/driver/utils/parkingFilters';
+import {
+  adminOperationsService,
+  analyticsService,
+  type AdminOverviewSnapshot,
+  type PlatformAnalyticsSnapshot,
+} from '@/src/services';
+import type {
+  BookingRow,
+  BusinessProfileRow,
+  CommissionRuleRow,
+  FacilityComplaintRow,
+  ManualBypassAuditRow,
+  ParkingListingRow,
+  ProfileRow,
+  RefundRequestRow,
+} from '@/src/types/database';
 import { cn } from '@/src/utils/cn';
-import { formatCurrency } from '@/src/pages/driver/utils/parkingFilters';
+
+const formatCurrency = (amount: number, currency?: string): string =>
+  formatCurrencyStrict(amount, currency === 'USD' ? 'USD' : 'INR');
 
 type AdminModuleId =
   | 'overview'
@@ -46,9 +67,9 @@ const ADMIN_MODULE_TABS: ReadonlyArray<{ id: AdminModuleId; label: string }> = [
   { id: 'owners', label: 'Owners & Partners' },
   { id: 'listings', label: 'Listing Review Queue' },
   { id: 'bookings', label: 'Bookings & Ledger' },
-  { id: 'commission', label: 'Provisional Commission' },
-  { id: 'disputes', label: 'Disputes & Support' },
-  { id: 'analytics', label: 'Analytics' },
+  { id: 'commission', label: 'Commission Rules' },
+  { id: 'disputes', label: 'Disputes, Refunds & Audits' },
+  { id: 'analytics', label: 'Analytics & Pilot' },
   { id: 'settings', label: 'Platform Settings' },
 ];
 
@@ -95,23 +116,6 @@ const SAMPLE_LISTING_QUEUE = [
   },
 ] as const;
 
-const SAMPLE_TRANSACTIONS = [
-  {
-    ref: 'BK-2026-8941',
-    listing: 'Nehru Place District Hub',
-    gross: 354,
-    commission: 28.32,
-    status: 'Sample Confirmed',
-  },
-  {
-    ref: 'BK-2026-8942',
-    listing: 'Saket Select Annex Garage',
-    gross: 590,
-    commission: 47.2,
-    status: 'Sample Pending Settlement',
-  },
-] as const;
-
 export interface AdminDashboardProps {
   initialModule?: AdminModuleId;
 }
@@ -124,50 +128,204 @@ export function AdminDashboard({
   const [activeModule, setActiveModule] =
     useState<AdminModuleId>(initialModule);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [feedback, setFeedback] = useState<{
+    variant: 'success' | 'error' | 'info';
+    message: string;
+  } | null>(null);
+
+  // Live datasets
+  const [overview, setOverview] = useState<AdminOverviewSnapshot | null>(null);
+  const [profiles, setProfiles] = useState<readonly ProfileRow[]>([]);
+  const [partners, setPartners] = useState<readonly BusinessProfileRow[]>([]);
+  const [listings, setListings] = useState<readonly ParkingListingRow[]>([]);
+  const [bookings, setBookings] = useState<readonly BookingRow[]>([]);
+  const [commissionRules, setCommissionRules] = useState<
+    readonly CommissionRuleRow[]
+  >([]);
+  const [refundRequests, setRefundRequests] = useState<
+    readonly RefundRequestRow[]
+  >([]);
+  const [complaints, setComplaints] = useState<readonly FacilityComplaintRow[]>(
+    []
+  );
+  const [bypassAudits, setBypassAudits] = useState<
+    readonly ManualBypassAuditRow[]
+  >([]);
+  const [analytics, setAnalytics] = useState<PlatformAnalyticsSnapshot | null>(
+    null
+  );
+
+  // Commission form state
+  const [ruleName, setRuleName] = useState('Nehru Place Standard');
+  const [ruleCity, setRuleCity] = useState('New Delhi');
+  const [ruleLocality, setRuleLocality] = useState('Nehru Place');
+  const [ruleCommissionPct, setRuleCommissionPct] = useState('8');
+  const [ruleTaxPct, setRuleTaxPct] = useState('18');
+  const [rulePayer, setRulePayer] = useState<'driver' | 'owner' | 'split'>(
+    'owner'
+  );
+  const [isSavingRule, setIsSavingRule] = useState(false);
 
   useEffect(() => {
     setActiveModule(initialModule);
   }, [initialModule]);
 
-  // Provisional Commission Configuration Preview (local UI state only)
-  const [ownerCommissionPct, setOwnerCommissionPct] = useState('8');
-  const [partnerCommissionPct, setPartnerCommissionPct] = useState('6.5');
-  const [driverPlatformFeePct, setDriverPlatformFeePct] = useState('5');
-  const [gstOnFeesPct, setGstOnFeesPct] = useState('18');
-  const [commissionPreviewSaved, setCommissionPreviewSaved] = useState(false);
-  const refreshTimerRef = useRef<number | null>(null);
+  const loadLiveAdminData = useCallback(async () => {
+    setIsRefreshing(true);
+    const analyticsRes = await analyticsService.getPlatformAnalytics();
+    if (analyticsRes.ok) {
+      setAnalytics(analyticsRes.data);
+    }
+
+    if (!isLiveBackend || !authUser) {
+      setIsRefreshing(false);
+      return;
+    }
+
+    const [
+      overviewRes,
+      profilesRes,
+      partnersRes,
+      listingsRes,
+      bookingsRes,
+      rulesRes,
+      refundsRes,
+      complaintsRes,
+      auditsRes,
+    ] = await Promise.all([
+      adminOperationsService.fetchOverviewSnapshot(),
+      adminOperationsService.listUserProfiles(),
+      adminOperationsService.listBusinessPartners(),
+      adminOperationsService.listListingsForReview(),
+      adminOperationsService.listRecentBookings(),
+      adminOperationsService.listCommissionRules(),
+      adminOperationsService.listRefundRequests(),
+      adminOperationsService.listComplaints(),
+      adminOperationsService.listBypassAudits(),
+    ]);
+
+    if (overviewRes.ok) setOverview(overviewRes.data);
+    if (profilesRes.ok) setProfiles(profilesRes.data);
+    if (partnersRes.ok) setPartners(partnersRes.data);
+    if (listingsRes.ok) setListings(listingsRes.data);
+    if (bookingsRes.ok) setBookings(bookingsRes.data);
+    if (rulesRes.ok) setCommissionRules(rulesRes.data);
+    if (refundsRes.ok) setRefundRequests(refundsRes.data);
+    if (complaintsRes.ok) setComplaints(complaintsRes.data);
+    if (auditsRes.ok) setBypassAudits(auditsRes.data);
+
+    setIsRefreshing(false);
+  }, [authUser, isLiveBackend]);
 
   useEffect(() => {
-    return () => {
-      if (refreshTimerRef.current !== null) {
-        window.clearTimeout(refreshTimerRef.current);
-      }
-    };
-  }, []);
+    void loadLiveAdminData();
+  }, [loadLiveAdminData]);
 
-  const handleRefreshMetrics = () => {
-    setIsRefreshing(true);
-    if (refreshTimerRef.current !== null) {
-      window.clearTimeout(refreshTimerRef.current);
+  const handleReviewListing = async (
+    listingId: string,
+    decision: 'approve' | 'reject' | 'suspend'
+  ) => {
+    setFeedback(null);
+    const res = await adminOperationsService.reviewListing({
+      listingId,
+      decision,
+    });
+    if (!res.ok) {
+      setFeedback({ variant: 'error', message: res.error.message });
+      return;
     }
-    refreshTimerRef.current = window.setTimeout(() => {
-      setIsRefreshing(false);
-      refreshTimerRef.current = null;
-    }, 350);
+    setFeedback({
+      variant: 'success',
+      message: `Listing updated to "${res.data.status}".`,
+    });
+    await loadLiveAdminData();
   };
 
-  const parsedOwnerRate = Math.max(0, Number(ownerCommissionPct) || 0);
-  const parsedPartnerRate = Math.max(0, Number(partnerCommissionPct) || 0);
-  const parsedDriverFee = Math.max(0, Number(driverPlatformFeePct) || 0);
-  const parsedGstRate = Math.max(0, Number(gstOnFeesPct) || 0);
+  const handleReviewRefund = async (
+    refundId: string,
+    decision: 'approve' | 'reject' | 'complete'
+  ) => {
+    setFeedback(null);
+    const res = await adminOperationsService.reviewRefundRequest({
+      refundId,
+      decision,
+      rejectionReason:
+        decision === 'reject' ? 'Did not meet refund window criteria.' : undefined,
+    });
+    if (!res.ok) {
+      setFeedback({ variant: 'error', message: res.error.message });
+      return;
+    }
+    setFeedback({
+      variant: 'success',
+      message: `Refund status updated to "${res.data.refundStatus}".`,
+    });
+    await loadLiveAdminData();
+  };
 
-  const sampleBookingSubtotal = 1000;
-  const sampleDriverFeeAmount = (sampleBookingSubtotal * parsedDriverFee) / 100;
-  const sampleOwnerCommissionAmount = (sampleBookingSubtotal * parsedOwnerRate) / 100;
-  const sampleGstAmount =
-    ((sampleDriverFeeAmount + sampleOwnerCommissionAmount) * parsedGstRate) / 100;
-  const sampleOwnerNetPayout =
-    sampleBookingSubtotal - sampleOwnerCommissionAmount;
+  const handleResolveComplaint = async (complaintId: string) => {
+    setFeedback(null);
+    const res = await adminOperationsService.updateComplaintStatus({
+      complaintId,
+      status: 'resolved',
+      resolutionNotes: 'Resolved by SPOTZA Admin Operations.',
+    });
+    if (!res.ok) {
+      setFeedback({ variant: 'error', message: res.error.message });
+      return;
+    }
+    setFeedback({ variant: 'success', message: 'Complaint marked resolved.' });
+    await loadLiveAdminData();
+  };
+
+  const handleResolveBypassAudit = async (auditId: string) => {
+    setFeedback(null);
+    const res = await adminOperationsService.resolveBypassAudit({
+      auditId,
+      status: 'resolved',
+      notes: 'Cleared after central admin verification.',
+    });
+    if (!res.ok) {
+      setFeedback({ variant: 'error', message: res.error.message });
+      return;
+    }
+    setFeedback({
+      variant: 'success',
+      message: 'Manual gate bypass audit marked resolved.',
+    });
+    await loadLiveAdminData();
+  };
+
+  const handleSaveCommissionRule = async () => {
+    setFeedback(null);
+    if (!isLiveBackend) {
+      setFeedback({
+        variant: 'info',
+        message: 'Connect Supabase to persist commission rules in PostgreSQL.',
+      });
+      return;
+    }
+    setIsSavingRule(true);
+    const res = await adminOperationsService.upsertCommissionRule({
+      ruleName,
+      city: ruleCity,
+      locality: ruleLocality,
+      commissionPercent: Number(ruleCommissionPct) || 8,
+      commissionPayer: rulePayer,
+      taxPercent: Number(ruleTaxPct) || 18,
+      isActive: true,
+    });
+    setIsSavingRule(false);
+    if (!res.ok) {
+      setFeedback({ variant: 'error', message: res.error.message });
+      return;
+    }
+    setFeedback({
+      variant: 'success',
+      message: `Saved commission rule "${res.data.rule_name}" (${res.data.commission_percent}%).`,
+    });
+    await loadLiveAdminData();
+  };
 
   return (
     <Container maxWidth="xl" className="space-y-8 py-8">
@@ -176,16 +334,16 @@ export function AdminDashboard({
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="success">SPOTZA Admin Control Centre</Badge>
-            <Badge variant="warning" showIcon={false}>
-              Sample Pilot Metrics (Placeholder)
+            <Badge variant={isLiveBackend ? 'success' : 'warning'} showIcon={false}>
+              {isLiveBackend ? 'Live RLS & Scoped IAM' : 'Demo Admin Preview'}
             </Badge>
           </div>
           <h1 className="text-2xl font-extrabold tracking-tight text-[var(--spotza-deep-forest)] sm:text-3xl">
             Operations &amp; Administration Dashboard
           </h1>
           <p className="text-xs text-[var(--spotza-text-secondary)] sm:text-sm">
-            Active operator: {authUser?.email ?? 'admin@spotza.pilot'} · Session:{' '}
-            {isLiveBackend ? 'Supabase Authenticated (RLS Enforced)' : 'Demo Admin Preview'}
+            Active operator: {authUser?.email ?? 'admin@spotza.pilot'} · Pilot Target:
+            Nehru Place (15 Jan 2027)
           </p>
         </div>
 
@@ -198,9 +356,9 @@ export function AdminDashboard({
                 className={isRefreshing ? 'h-4 w-4 animate-spin' : 'h-4 w-4'}
               />
             }
-            onClick={handleRefreshMetrics}
+            onClick={() => void loadLiveAdminData()}
           >
-            Refresh Preview
+            Refresh Data
           </Button>
           <Button
             variant="primary"
@@ -213,15 +371,20 @@ export function AdminDashboard({
         </div>
       </header>
 
-      {/* Mandatory Placeholder Data Disclosure */}
-      <Alert variant="warning" title="Sample Pilot Data Preview — Database Metrics Pending">
-        Operational KPIs, user directories, approval queues, and financial figures
-        on this screen are <strong>placeholder sample data</strong> for frontend
-        UI verification. Live operational totals will appear once database schema
-        migrations and admin aggregation RPCs are deployed.
-      </Alert>
+      {!isLiveBackend && (
+        <Alert variant="warning" title="Demo Mode Preview">
+          Live operational metrics require Supabase authentication and scoped admin
+          assignments. Connect Supabase to execute approvals, refunds, and rules.
+        </Alert>
+      )}
 
-      {/* Expandable Admin Module Switcher */}
+      {feedback && (
+        <Alert variant={feedback.variant} title="Admin Action">
+          {feedback.message}
+        </Alert>
+      )}
+
+      {/* Module Tabs */}
       <nav
         aria-label="Admin management modules"
         className="flex flex-wrap gap-2 rounded-2xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-white)] p-2"
@@ -248,22 +411,24 @@ export function AdminDashboard({
         })}
       </nav>
 
-      {/* Key Sample Metrics Grid */}
+      {/* Live / Sample Metrics Grid */}
       <section
-        aria-label="Sample platform metrics"
+        aria-label="Platform metrics"
         className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4"
       >
         <Card padding="md" className="border-[var(--spotza-emerald)]/30">
           <div className="flex items-center justify-between">
             <div>
               <p className="text-xs font-bold text-[var(--spotza-text-secondary)]">
-                Sample Registered Users
+                Registered Accounts
               </p>
               <p className="mt-1 text-2xl font-extrabold text-[var(--spotza-deep-forest)]">
-                1,428
+                {isLiveBackend ? overview?.totalUsers ?? 0 : 'Demo (1,428)'}
               </p>
               <p className="mt-0.5 text-[11px] text-[var(--spotza-secondary-green)]">
-                Placeholder: 1,210 drivers · 185 owners · 33 partners
+                {isLiveBackend
+                  ? `${overview?.totalBusinessPartners ?? 0} business partners`
+                  : 'Sample placeholder count'}
               </p>
             </div>
             <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--spotza-mint)]">
@@ -276,13 +441,17 @@ export function AdminDashboard({
           <div className="flex items-center justify-between">
             <div>
               <p className="text-xs font-bold text-[var(--spotza-text-secondary)]">
-                Sample Properties &amp; Listings
+                Facilities &amp; Review Queue
               </p>
               <p className="mt-1 text-2xl font-extrabold text-[var(--spotza-deep-forest)]">
-                218 / 340
+                {isLiveBackend
+                  ? `${overview?.activeListings ?? 0} / ${overview?.totalListings ?? 0}`
+                  : 'Demo (312 / 340)'}
               </p>
               <p className="mt-0.5 text-[11px] text-[var(--spotza-secondary-green)]">
-                Placeholder: 312 active · 28 pending review
+                {isLiveBackend
+                  ? `${overview?.pendingListings ?? 0} pending review`
+                  : 'Sample placeholder queue'}
               </p>
             </div>
             <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--spotza-mint)]">
@@ -295,14 +464,15 @@ export function AdminDashboard({
           <div className="flex items-center justify-between">
             <div>
               <p className="text-xs font-bold text-[var(--spotza-text-secondary)]">
-                Sample Bookings &amp; Volume
+                Reservations &amp; Active Gates
               </p>
               <p className="mt-1 text-2xl font-extrabold text-[var(--spotza-deep-forest)]">
-                4,890
+                {isLiveBackend ? overview?.totalBookings ?? 0 : 'Demo (4,890)'}
               </p>
               <p className="mt-0.5 text-[11px] text-[var(--spotza-secondary-green)]">
-                Placeholder: {formatCurrency(2480000, 'INR')} GMV · Provisional rate{' '}
-                {parsedOwnerRate}%
+                {isLiveBackend
+                  ? `${overview?.confirmedOrActiveBookings ?? 0} confirmed or active`
+                  : 'Sample placeholder volume'}
               </p>
             </div>
             <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--spotza-mint)]">
@@ -315,13 +485,17 @@ export function AdminDashboard({
           <div className="flex items-center justify-between">
             <div>
               <p className="text-xs font-bold text-[var(--spotza-text-secondary)]">
-                Sample Platform Fee Revenue
+                Captured &amp; Settled Volume
               </p>
               <p className="mt-1 text-2xl font-extrabold text-[var(--spotza-deep-forest)]">
-                {formatCurrency(198400, 'INR')}
+                {isLiveBackend
+                  ? formatCurrency(overview?.grossCapturedAmount ?? 0, 'INR')
+                  : formatCurrency(198400, 'INR')}
               </p>
               <p className="mt-0.5 text-[11px] text-[var(--spotza-secondary-green)]">
-                Placeholder estimate · Provisional GST {parsedGstRate}%
+                {isLiveBackend
+                  ? `${overview?.pendingRefundRequests ?? 0} refunds · ${overview?.pendingBypassAudits ?? 0} bypass audits`
+                  : 'Sample placeholder estimate'}
               </p>
             </div>
             <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--spotza-mint)]">
@@ -331,7 +505,7 @@ export function AdminDashboard({
         </Card>
       </section>
 
-      {/* Active Module Detail View */}
+      {/* Commission Rules */}
       {activeModule === 'commission' && (
         <Card
           padding="lg"
@@ -340,365 +514,630 @@ export function AdminDashboard({
               <div className="flex items-center gap-2">
                 <Percent className="h-5 w-5 text-[var(--spotza-emerald)]" />
                 <h2 className="text-base font-bold text-[var(--spotza-deep-forest)]">
-                  Provisional Commission &amp; Fee Configuration
+                  Platform Commission &amp; Fee Rules
                 </h2>
               </div>
-              <Badge variant="warning" showIcon={false}>
-                Provisional — Configurable Preview
+              <Badge variant={isLiveBackend ? 'success' : 'warning'} showIcon={false}>
+                {isLiveBackend ? 'PostgreSQL Persisted' : 'Demo Preview'}
               </Badge>
             </div>
           }
         >
           <div className="space-y-6">
-            <Alert variant="info" title="Provisional Rates Notice">
-              Commission and fee percentages below are{' '}
-              <strong>provisional and configurable</strong> for financial model
-              preview only. They are not hardcoded platform policy and will be
-              persisted to PostgreSQL once billing tables are migrated.
-            </Alert>
-
-            {commissionPreviewSaved && (
-              <Alert variant="success" title="Provisional Preview Applied">
-                Sample calculation updated using {parsedOwnerRate}% owner
-                commission, {parsedPartnerRate}% partner commission, and{' '}
-                {parsedDriverFee}% driver platform fee (local session preview).
-              </Alert>
-            )}
-
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid gap-4 sm:grid-cols-3">
               <Input
-                label="Individual Owner Commission (%)"
-                type="number"
-                step="0.5"
-                min="0"
-                max="30"
-                value={ownerCommissionPct}
-                onChange={(e) => {
-                  setCommissionPreviewSaved(false);
-                  setOwnerCommissionPct(e.target.value);
-                }}
-                helperText="Provisional peer-to-peer rate"
+                label="Rule Name *"
+                value={ruleName}
+                onChange={(e) => setRuleName(e.target.value)}
               />
               <Input
-                label="Business Partner Commission (%)"
-                type="number"
-                step="0.5"
-                min="0"
-                max="30"
-                value={partnerCommissionPct}
-                onChange={(e) => {
-                  setCommissionPreviewSaved(false);
-                  setPartnerCommissionPct(e.target.value);
-                }}
-                helperText="Provisional commercial fleet rate"
+                label="City Scope"
+                value={ruleCity}
+                onChange={(e) => setRuleCity(e.target.value)}
               />
               <Input
-                label="Driver Service Fee (%)"
-                type="number"
-                step="0.5"
-                min="0"
-                max="20"
-                value={driverPlatformFeePct}
-                onChange={(e) => {
-                  setCommissionPreviewSaved(false);
-                  setDriverPlatformFeePct(e.target.value);
-                }}
-                helperText="Provisional checkout fee"
+                label="Locality Scope"
+                value={ruleLocality}
+                onChange={(e) => setRuleLocality(e.target.value)}
               />
               <Input
-                label="Tax / GST on Platform Fees (%)"
+                label="Commission (%)"
                 type="number"
-                step="1"
-                min="0"
-                max="30"
-                value={gstOnFeesPct}
-                onChange={(e) => {
-                  setCommissionPreviewSaved(false);
-                  setGstOnFeesPct(e.target.value);
-                }}
-                helperText="Provisional tax estimate"
+                value={ruleCommissionPct}
+                onChange={(e) => setRuleCommissionPct(e.target.value)}
+              />
+              <Input
+                label="GST / Tax (%)"
+                type="number"
+                value={ruleTaxPct}
+                onChange={(e) => setRuleTaxPct(e.target.value)}
+              />
+              <Select
+                label="Commission Payer"
+                options={[
+                  { value: 'owner', label: 'Owner / Partner Pays' },
+                  { value: 'driver', label: 'Driver Fee' },
+                  { value: 'split', label: '50 / 50 Split' },
+                ]}
+                value={rulePayer}
+                onChange={(e) =>
+                  setRulePayer(e.target.value as 'driver' | 'owner' | 'split')
+                }
               />
             </div>
 
-            <div className="rounded-2xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-warm-white)] p-4">
-              <p className="text-xs font-bold uppercase tracking-wider text-[var(--spotza-secondary-green)]">
-                Sample Settlement Simulation ({formatCurrency(sampleBookingSubtotal, 'INR')}{' '}
-                Booking)
-              </p>
-              <div className="mt-3 grid gap-3 text-sm sm:grid-cols-4">
-                <div>
-                  <p className="text-xs text-[var(--spotza-text-secondary)]">
-                    Driver Service Fee ({parsedDriverFee}%)
-                  </p>
-                  <p className="font-bold text-[var(--spotza-deep-forest)]">
-                    {formatCurrency(sampleDriverFeeAmount, 'INR')}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs text-[var(--spotza-text-secondary)]">
-                    Owner Commission ({parsedOwnerRate}%)
-                  </p>
-                  <p className="font-bold text-[var(--spotza-deep-forest)]">
-                    {formatCurrency(sampleOwnerCommissionAmount, 'INR')}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs text-[var(--spotza-text-secondary)]">
-                    Estimated Tax on Fees ({parsedGstRate}%)
-                  </p>
-                  <p className="font-bold text-[var(--spotza-deep-forest)]">
-                    {formatCurrency(sampleGstAmount, 'INR')}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs text-[var(--spotza-text-secondary)]">
-                    Sample Net Owner Payout
-                  </p>
-                  <p className="font-extrabold text-[var(--spotza-emerald)]">
-                    {formatCurrency(sampleOwnerNetPayout, 'INR')}
-                  </p>
-                </div>
+            <Button
+              variant="primary"
+              size="sm"
+              isLoading={isSavingRule}
+              onClick={() => void handleSaveCommissionRule()}
+            >
+              Save Commission Rule
+            </Button>
+
+            {commissionRules.length > 0 && (
+              <div className="space-y-2 pt-2">
+                {commissionRules.map((r) => (
+                  <div
+                    key={r.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-warm-white)] p-3 text-xs"
+                  >
+                    <div>
+                      <p className="font-bold text-[var(--spotza-deep-forest)]">
+                        {r.rule_name} ({r.city ?? 'Global'} · {r.locality ?? 'All'})
+                      </p>
+                      <p className="text-[var(--spotza-text-secondary)]">
+                        {r.commission_percent}% · Payer: {r.commission_payer} · Tax: {r.tax_percent}%
+                      </p>
+                    </div>
+                    <Badge variant={r.is_active ? 'success' : 'default'} showIcon={false}>
+                      {r.is_active ? 'Active' : 'Inactive'}
+                    </Badge>
+                  </div>
+                ))}
               </div>
-            </div>
-
-            <div className="flex flex-wrap gap-3">
-              <Button
-                type="button"
-                variant="primary"
-                size="sm"
-                onClick={() => setCommissionPreviewSaved(true)}
-              >
-                Save Provisional Preview (Local)
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setOwnerCommissionPct('8');
-                  setPartnerCommissionPct('6.5');
-                  setDriverPlatformFeePct('5');
-                  setGstOnFeesPct('18');
-                  setCommissionPreviewSaved(false);
-                }}
-              >
-                Reset Provisional Defaults
-              </Button>
-            </div>
+            )}
           </div>
         </Card>
       )}
 
+      {/* Users & Owners */}
       {(activeModule === 'users' || activeModule === 'owners') && (
         <Card
           padding="lg"
           header={
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-base font-bold text-[var(--spotza-deep-forest)]">
-                {activeModule === 'users'
-                  ? 'Users & Drivers Directory (Sample Preview)'
-                  : 'Owners & Business Partners Directory (Sample Preview)'}
-              </h2>
-              <Badge variant="warning" showIcon={false}>
-                Placeholder Records
-              </Badge>
-            </div>
+            <h2 className="text-base font-bold text-[var(--spotza-deep-forest)]">
+              {activeModule === 'users'
+                ? 'Registered User Profiles'
+                : 'Business Partners & Operators'}
+            </h2>
           }
         >
           <div className="space-y-3">
-            {SAMPLE_USERS.filter((u) =>
-              activeModule === 'owners' ? u.role !== 'Driver' : true
-            ).map((user) => (
-              <div
-                key={user.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-warm-white)] p-4 text-sm"
-              >
-                <div>
-                  <p className="font-bold text-[var(--spotza-deep-forest)]">
-                    {user.name}{' '}
-                    <span className="font-mono text-xs text-[var(--spotza-text-secondary)]">
-                      ({user.id})
-                    </span>
-                  </p>
-                  <p className="text-xs text-[var(--spotza-text-secondary)]">
-                    {user.role} · {user.city}
-                  </p>
-                </div>
-                <Badge
-                  variant={user.status === 'Verified' ? 'success' : 'warning'}
-                  showIcon={false}
+            {isLiveBackend ? (
+              activeModule === 'users' ? (
+                profiles.length === 0 ? (
+                  <EmptyState
+                    compact
+                    title="No user profiles returned"
+                    description="Check scoped admin permissions (admin.users.manage) or wait for user signups."
+                  />
+                ) : (
+                  profiles.map((u) => (
+                    <div
+                      key={u.id}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-warm-white)] p-3 text-sm"
+                    >
+                      <div>
+                        <p className="font-bold text-[var(--spotza-deep-forest)]">
+                          {u.full_name || 'SPOTZA User'}
+                        </p>
+                        <p className="text-xs text-[var(--spotza-text-secondary)]">
+                          {u.email ?? 'No email'} · {u.phone ?? 'No phone'}
+                        </p>
+                      </div>
+                      <Badge variant={u.account_status === 'active' ? 'success' : 'warning'} showIcon={false}>
+                        {u.account_status}
+                      </Badge>
+                    </div>
+                  ))
+                )
+              ) : partners.length === 0 ? (
+                <EmptyState
+                  compact
+                  title="No business partners loaded"
+                  description="Partner profiles appear here once commercial organizations register."
+                />
+              ) : (
+                partners.map((p) => (
+                  <div
+                    key={p.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-warm-white)] p-3 text-sm"
+                  >
+                    <div>
+                      <p className="font-bold text-[var(--spotza-deep-forest)]">
+                        {p.business_name} ({p.business_type})
+                      </p>
+                      <p className="text-xs text-[var(--spotza-text-secondary)]">
+                        {p.contact_email} · {p.contact_phone}
+                      </p>
+                    </div>
+                    <Badge variant={p.business_status === 'active' ? 'success' : 'warning'} showIcon={false}>
+                      {p.business_status}
+                    </Badge>
+                  </div>
+                ))
+              )
+            ) : (
+              SAMPLE_USERS.filter((u) =>
+                activeModule === 'owners' ? u.role !== 'Driver' : true
+              ).map((user) => (
+                <div
+                  key={user.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-warm-white)] p-4 text-sm"
                 >
-                  {user.status}
-                </Badge>
-              </div>
-            ))}
+                  <div>
+                    <p className="font-bold text-[var(--spotza-deep-forest)]">
+                      {user.name} ({user.id})
+                    </p>
+                    <p className="text-xs text-[var(--spotza-text-secondary)]">
+                      {user.role} · {user.city}
+                    </p>
+                  </div>
+                  <Badge variant="warning" showIcon={false}>
+                    Demo: {user.status}
+                  </Badge>
+                </div>
+              ))
+            )}
           </div>
         </Card>
       )}
 
+      {/* Listing Approval Queue */}
       {activeModule === 'listings' && (
         <Card
           padding="lg"
           header={
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-base font-bold text-[var(--spotza-deep-forest)]">
-                Parking Listing Review Queue (Sample Preview)
-              </h2>
-              <Badge variant="warning" showIcon={false}>
-                2 Sample Pending
-              </Badge>
-            </div>
+            <h2 className="text-base font-bold text-[var(--spotza-deep-forest)]">
+              Parking Facility Approval &amp; Governance Queue
+            </h2>
           }
         >
           <div className="space-y-3">
-            {SAMPLE_LISTING_QUEUE.map((listing) => (
-              <div
-                key={listing.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-warm-white)] p-4 text-sm"
-              >
-                <div>
-                  <p className="font-bold text-[var(--spotza-deep-forest)]">
-                    {listing.title}
-                  </p>
-                  <p className="text-xs text-[var(--spotza-text-secondary)]">
-                    Operator: {listing.operator} · {listing.bays} bays · {listing.rate}
-                  </p>
+            {isLiveBackend ? (
+              listings.length === 0 ? (
+                <EmptyState
+                  compact
+                  title="No listings visible in current scope"
+                  description="Listings submitted by owners/partners for approval appear here."
+                />
+              ) : (
+                listings.map((l) => (
+                  <div
+                    key={l.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-warm-white)] p-4 text-sm"
+                  >
+                    <div>
+                      <p className="font-bold text-[var(--spotza-deep-forest)]">
+                        {l.title}
+                      </p>
+                      <p className="text-xs text-[var(--spotza-text-secondary)]">
+                        {l.parking_category} · {l.total_capacity} bays · Status: {l.status}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge
+                        variant={
+                          l.status === 'active'
+                            ? 'success'
+                            : l.status === 'pending_approval'
+                              ? 'warning'
+                              : 'default'
+                        }
+                        showIcon={false}
+                      >
+                        {l.status}
+                      </Badge>
+                      {l.status !== 'active' && (
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          onClick={() => void handleReviewListing(l.id, 'approve')}
+                        >
+                          Approve
+                        </Button>
+                      )}
+                      {l.status === 'pending_approval' && (
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          onClick={() => void handleReviewListing(l.id, 'reject')}
+                        >
+                          Reject
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )
+            ) : (
+              SAMPLE_LISTING_QUEUE.map((listing) => (
+                <div
+                  key={listing.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-warm-white)] p-4 text-sm"
+                >
+                  <div>
+                    <p className="font-bold text-[var(--spotza-deep-forest)]">
+                      {listing.title}
+                    </p>
+                    <p className="text-xs text-[var(--spotza-text-secondary)]">
+                      Operator: {listing.operator} · {listing.bays} bays · {listing.rate}
+                    </p>
+                  </div>
+                  <Badge variant="warning" showIcon={false}>
+                    Demo: {listing.status}
+                  </Badge>
                 </div>
-                <Badge variant="warning" showIcon={false}>
-                  {listing.status}
-                </Badge>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </Card>
       )}
 
+      {/* Bookings & Ledger */}
       {activeModule === 'bookings' && (
         <Card
           padding="lg"
           header={
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-base font-bold text-[var(--spotza-deep-forest)]">
-                Bookings &amp; Settlement Ledger (Sample Preview)
-              </h2>
-              <Badge variant="warning" showIcon={false}>
-                Placeholder Transactions
-              </Badge>
-            </div>
+            <h2 className="text-base font-bold text-[var(--spotza-deep-forest)]">
+              Platform Reservations &amp; Settlement Ledger
+            </h2>
           }
         >
           <div className="space-y-3">
-            {SAMPLE_TRANSACTIONS.map((tx) => (
-              <div
-                key={tx.ref}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-warm-white)] p-4 text-sm"
-              >
-                <div>
-                  <p className="font-bold text-[var(--spotza-deep-forest)]">
-                    {tx.ref} · {tx.listing}
-                  </p>
-                  <p className="text-xs text-[var(--spotza-text-secondary)]">
-                    Gross: {formatCurrency(tx.gross, 'INR')} · Provisional fee:{' '}
-                    {formatCurrency(tx.commission, 'INR')}
-                  </p>
-                </div>
-                <Badge variant="info" showIcon={false}>
-                  {tx.status}
-                </Badge>
-              </div>
-            ))}
+            {isLiveBackend ? (
+              bookings.length === 0 ? (
+                <EmptyState
+                  compact
+                  title="No bookings found"
+                  description="Reservations made across authorized scopes appear here."
+                />
+              ) : (
+                bookings.map((b) => (
+                  <div
+                    key={b.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-warm-white)] p-3 text-xs"
+                  >
+                    <div>
+                      <p className="font-mono font-bold text-[var(--spotza-deep-forest)]">
+                        {b.booking_reference} · {b.vehicle_category}
+                      </p>
+                      <p className="text-[var(--spotza-text-secondary)]">
+                        {new Date(b.start_datetime).toLocaleString()} · Method:{' '}
+                        {b.payment_method ?? 'pending'}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Badge variant="info" showIcon={false}>
+                        {b.booking_status} / {b.payment_status}
+                      </Badge>
+                      <span className="font-extrabold tabular-nums">
+                        {formatCurrency(Number(b.total_amount), b.currency)}
+                      </span>
+                    </div>
+                  </div>
+                ))
+              )
+            ) : (
+              <p className="text-sm text-[var(--spotza-text-secondary)]">
+                Connect Supabase to view live reservation ledger rows.
+              </p>
+            )}
           </div>
         </Card>
       )}
 
-      {(activeModule === 'disputes' ||
-        activeModule === 'analytics' ||
-        activeModule === 'settings') && (
+      {/* Disputes, Refunds & Manual Bypass Audits */}
+      {activeModule === 'disputes' && (
+        <div className="space-y-6">
+          <Card
+            padding="lg"
+            header={
+              <h2 className="text-base font-bold text-[var(--spotza-deep-forest)]">
+                Refund Requests ({refundRequests.length})
+              </h2>
+            }
+          >
+            {refundRequests.length === 0 ? (
+              <EmptyState
+                compact
+                title="No pending refund requests"
+                description="Driver refund claims submitted from My Bookings appear here for approval."
+              />
+            ) : (
+              <div className="space-y-3">
+                {refundRequests.map((r) => (
+                  <div
+                    key={r.refund_id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-warm-white)] p-3 text-xs"
+                  >
+                    <div>
+                      <p className="font-bold text-[var(--spotza-deep-forest)]">
+                        {formatCurrency(Number(r.requested_amount), 'INR')} · {r.refund_status}
+                      </p>
+                      <p className="text-[var(--spotza-text-secondary)]">
+                        Reason: {r.cancellation_reason}
+                      </p>
+                    </div>
+                    <div className="flex gap-2">
+                      {r.refund_status === 'refund_requested' && (
+                        <>
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            onClick={() => void handleReviewRefund(r.refund_id, 'approve')}
+                          >
+                            Approve
+                          </Button>
+                          <Button
+                            variant="danger"
+                            size="sm"
+                            onClick={() => void handleReviewRefund(r.refund_id, 'reject')}
+                          >
+                            Reject
+                          </Button>
+                        </>
+                      )}
+                      {r.refund_status === 'admin_approved' && (
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          onClick={() => void handleReviewRefund(r.refund_id, 'complete')}
+                        >
+                          Mark Refund Completed
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+
+          <Card
+            padding="lg"
+            header={
+              <h2 className="text-base font-bold text-[var(--spotza-deep-forest)]">
+                Flagged Manual Gate Bypass Audits ({bypassAudits.length})
+              </h2>
+            }
+          >
+            {bypassAudits.length === 0 ? (
+              <EmptyState
+                compact
+                title="No manual bypass audits recorded"
+                description="Staff gate overrides flag Business Partners and Central Admin here."
+              />
+            ) : (
+              <div className="space-y-3">
+                {bypassAudits.map((a) => (
+                  <div
+                    key={a.audit_id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-warm-white)] p-3 text-xs"
+                  >
+                    <div>
+                      <p className="font-bold text-[var(--spotza-deep-forest)]">
+                        {a.coupon_reference} · {a.vehicle_registration} ({a.action_type})
+                      </p>
+                      <p className="text-[var(--spotza-text-secondary)]">
+                        {a.reason_category} · {a.written_explanation ?? 'No notes'}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Badge
+                        variant={a.investigation_status === 'resolved' ? 'success' : 'warning'}
+                        showIcon={false}
+                      >
+                        {a.investigation_status}
+                      </Badge>
+                      {a.investigation_status !== 'resolved' && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => void handleResolveBypassAudit(a.audit_id)}
+                        >
+                          Resolve Audit
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+
+          <Card
+            padding="lg"
+            header={
+              <h2 className="text-base font-bold text-[var(--spotza-deep-forest)]">
+                Facility Complaints ({complaints.length})
+              </h2>
+            }
+          >
+            {complaints.length === 0 ? (
+              <EmptyState
+                compact
+                title="No complaints filed"
+                description="Customer and operator facility complaints appear here."
+              />
+            ) : (
+              <div className="space-y-3">
+                {complaints.map((c) => (
+                  <div
+                    key={c.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-warm-white)] p-3 text-xs"
+                  >
+                    <div>
+                      <p className="font-bold text-[var(--spotza-deep-forest)]">
+                        {c.complaint_reference} — {c.subject}
+                      </p>
+                      <p className="text-[var(--spotza-text-secondary)]">
+                        {c.category} · Status: {c.status}
+                      </p>
+                    </div>
+                    {c.status !== 'resolved' && c.status !== 'closed' && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => void handleResolveComplaint(c.id)}
+                      >
+                        Resolve
+                      </Button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+        </div>
+      )}
+
+      {/* Analytics & Nehru Place / Kalkaji Pilot Corridors */}
+      {activeModule === 'analytics' && analytics && (
+        <div className="space-y-6">
+          <Card
+            padding="lg"
+            header={
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <BarChart3 className="h-5 w-5 text-[var(--spotza-emerald)]" />
+                  <h2 className="text-base font-bold text-[var(--spotza-deep-forest)]">
+                    Honest Pilot Analytics &amp; Corridor Performance
+                  </h2>
+                </div>
+                <Badge
+                  variant={analytics.overallAccuracy === 'actual' ? 'success' : 'warning'}
+                  showIcon={false}
+                >
+                  Data Source: {analytics.overallAccuracy.toUpperCase()}
+                </Badge>
+              </div>
+            }
+          >
+            <div className="space-y-6">
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                {analytics.kpis.map((kpi) => (
+                  <div
+                    key={kpi.label}
+                    className="rounded-xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-warm-white)] p-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[var(--spotza-text-secondary)]">
+                        {kpi.label}
+                      </span>
+                      <Badge
+                        variant={
+                          kpi.accuracy === 'actual'
+                            ? 'success'
+                            : kpi.accuracy === 'estimated'
+                              ? 'warning'
+                              : 'default'
+                        }
+                        showIcon={false}
+                      >
+                        {kpi.accuracy}
+                      </Badge>
+                    </div>
+                    <p className="mt-2 text-xl font-extrabold text-[var(--spotza-deep-forest)]">
+                      {kpi.value === null ? 'Unavailable' : String(kpi.value)}
+                    </p>
+                    <p className="mt-1 text-[11px] text-[var(--spotza-text-secondary)]">
+                      {kpi.sourceNote}
+                    </p>
+                  </div>
+                ))}
+              </div>
+
+              <div className="space-y-3">
+                <h3 className="text-sm font-bold text-[var(--spotza-deep-forest)]">
+                  Pilot Expansion Corridors (Nehru Place 15 Jan 2027 → Kalkaji → NCR)
+                </h3>
+                {analytics.corridors.map((c) => (
+                  <div
+                    key={c.corridorName}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-warm-white)] p-3 text-xs"
+                  >
+                    <div>
+                      <p className="font-bold text-[var(--spotza-deep-forest)]">
+                        {c.corridorName} · {c.phase}
+                      </p>
+                      <p className="text-[var(--spotza-text-secondary)]">
+                        {c.activeListingsCount} active listings · {c.totalCapacityBays} bays ·{' '}
+                        {c.confirmedBookingsCount} bookings
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-extrabold tabular-nums">
+                        {formatCurrency(c.grossBookingVolumeInr, 'INR')}
+                      </span>
+                      <Badge variant={c.accuracy === 'actual' ? 'success' : 'default'} showIcon={false}>
+                        {c.accuracy}
+                      </Badge>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </Card>
+        </div>
+      )}
+
+      {/* Settings */}
+      {activeModule === 'settings' && (
         <Card
           padding="lg"
           header={
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-base font-bold text-[var(--spotza-deep-forest)]">
-                {activeModule === 'disputes'
-                  ? 'Complaints & Dispute Management (Sample Preview)'
-                  : activeModule === 'analytics'
-                    ? 'Occupancy & Utilization Analytics (Sample Preview)'
-                    : 'Platform Settings & Feature Controls'}
-              </h2>
-              <Badge variant="info" showIcon={false}>
-                {activeModule === 'settings' ? 'Connected View Available' : 'Placeholder View'}
-              </Badge>
-            </div>
+            <h2 className="text-base font-bold text-[var(--spotza-deep-forest)]">
+              Platform Settings &amp; Feature Controls
+            </h2>
           }
         >
-          <div className="space-y-4 text-sm text-[var(--spotza-text-secondary)]">
-            {activeModule === 'disputes' && (
-              <p>
-                0 open live disputes loaded. Once support-ticket and booking
-                dispute tables are deployed in Supabase, admins will review
-                check-in access reports, refund claims, and resolution notes
-                here.
-              </p>
-            )}
-            {activeModule === 'analytics' && (
-              <p>
-                Sample Delhi NCR demand visualization placeholder: Peak weekday
-                utilization occurs between 09:30 AM and 06:30 PM across Nehru
-                Place commercial blocks. Live occupancy heatmaps require
-                booking-aggregation SQL views.
-              </p>
-            )}
-            {activeModule === 'settings' && (
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <p>
-                  Manage paid map provider flags, geocoding API cost controls,
-                  and future feature flags via the dedicated Feature Controls
-                  page.
-                </p>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  onClick={() => navigate(ADMIN_ROUTES.FEATURES)}
-                >
-                  Open Feature &amp; Map Controls
-                </Button>
-              </div>
-            )}
+          <div className="flex flex-wrap items-center justify-between gap-4 text-sm text-[var(--spotza-text-secondary)]">
+            <p>
+              Manage paid map provider flags, geocoding API cost controls, and
+              runtime feature flags via Feature &amp; Map Controls.
+            </p>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => navigate(ADMIN_ROUTES.FEATURES)}
+            >
+              Open Feature &amp; Map Controls
+            </Button>
           </div>
         </Card>
       )}
 
-      {/* Operational Modules Grid */}
+      {/* Operational Modules Quick Grid */}
       <section aria-label="Administrative modules" className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-lg font-bold text-[var(--spotza-deep-forest)]">
-            Administrative Management Modules
-          </h2>
-          <span className="text-xs text-[var(--spotza-text-secondary)]">
-            Select any module card to inspect its preview panel
-          </span>
-        </div>
-
+        <h2 className="text-lg font-bold text-[var(--spotza-deep-forest)]">
+          Administrative Management Modules
+        </h2>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <Card
             padding="md"
             className="cursor-pointer transition-all hover:border-[var(--spotza-emerald)] hover:shadow-sm"
             onClick={() => navigate(ADMIN_ROUTES.FEATURES)}
           >
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--spotza-mint)]">
-                  <Shield className="h-5 w-5 text-[var(--spotza-emerald)]" />
-                </div>
-                <Badge variant="success">Interactive</Badge>
-              </div>
+            <div className="flex items-center gap-3">
+              <Shield className="h-5 w-5 text-[var(--spotza-emerald)]" />
               <div>
-                <h3 className="text-base font-bold text-[var(--spotza-deep-forest)]">
-                  Feature Availability &amp; Cost Controls
+                <h3 className="text-sm font-bold text-[var(--spotza-deep-forest)]">
+                  Feature &amp; Map Controls
                 </h3>
-                <p className="mt-1 text-xs text-[var(--spotza-text-secondary)]">
-                  Manage paid map provider flags, geocoding proxies, and feature
-                  toggles with fail-closed backend enforcement.
+                <p className="text-xs text-[var(--spotza-text-secondary)]">
+                  Fail-closed map &amp; geocoding flags
                 </p>
               </div>
             </div>
@@ -707,24 +1146,16 @@ export function AdminDashboard({
           <Card
             padding="md"
             className="cursor-pointer transition-all hover:border-[var(--spotza-emerald)] hover:shadow-sm"
-            onClick={() => setActiveModule('commission')}
+            onClick={() => navigate(ADMIN_ROUTES.CONNECT)}
           >
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--spotza-mint)]">
-                  <Percent className="h-5 w-5 text-[var(--spotza-emerald)]" />
-                </div>
-                <Badge variant="warning" showIcon={false}>
-                  Provisional UI
-                </Badge>
-              </div>
+            <div className="flex items-center gap-3">
+              <FileText className="h-5 w-5 text-[var(--spotza-emerald)]" />
               <div>
-                <h3 className="text-base font-bold text-[var(--spotza-deep-forest)]">
-                  Provisional Commission Configuration
+                <h3 className="text-sm font-bold text-[var(--spotza-deep-forest)]">
+                  SPOTZA Connect &amp; Hardware
                 </h3>
-                <p className="mt-1 text-xs text-[var(--spotza-text-secondary)]">
-                  Preview and adjust configurable owner, partner, and driver
-                  platform fee rates before billing finalization.
+                <p className="text-xs text-[var(--spotza-text-secondary)]">
+                  ANPR, boom barriers, EV OCPP &amp; webhooks
                 </p>
               </div>
             </div>
@@ -733,24 +1164,16 @@ export function AdminDashboard({
           <Card
             padding="md"
             className="cursor-pointer transition-all hover:border-[var(--spotza-emerald)] hover:shadow-sm"
-            onClick={() => setActiveModule('listings')}
+            onClick={() => navigate(ADMIN_ROUTES.MONITORING)}
           >
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--spotza-warm-white)]">
-                  <Building2 className="h-5 w-5 text-[var(--spotza-emerald)]" />
-                </div>
-                <Badge variant="warning" showIcon={false}>
-                  Sample Queue
-                </Badge>
-              </div>
+            <div className="flex items-center gap-3">
+              <Clock className="h-5 w-5 text-[var(--spotza-emerald)]" />
               <div>
-                <h3 className="text-base font-bold text-[var(--spotza-deep-forest)]">
-                  Parking Listing Review &amp; Approval
+                <h3 className="text-sm font-bold text-[var(--spotza-deep-forest)]">
+                  System &amp; Pilot Monitoring
                 </h3>
-                <p className="mt-1 text-xs text-[var(--spotza-text-secondary)]">
-                  Review owner/partner entrance pins, photographs, and pricing
-                  rules before marketplace publication.
+                <p className="text-xs text-[var(--spotza-text-secondary)]">
+                  Webhook ledger &amp; Jan 2027 readiness
                 </p>
               </div>
             </div>
@@ -759,24 +1182,16 @@ export function AdminDashboard({
           <Card
             padding="md"
             className="cursor-pointer transition-all hover:border-[var(--spotza-emerald)] hover:shadow-sm"
-            onClick={() => setActiveModule('analytics')}
+            onClick={() => navigate(ADMIN_ROUTES.CLAIMS)}
           >
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--spotza-warm-white)]">
-                  <BarChart3 className="h-5 w-5 text-[var(--spotza-emerald)]" />
-                </div>
-                <Badge variant="info" showIcon={false}>
-                  Sample Preview
-                </Badge>
-              </div>
+            <div className="flex items-center gap-3">
+              <AlertTriangle className="h-5 w-5 text-[var(--spotza-emerald)]" />
               <div>
-                <h3 className="text-base font-bold text-[var(--spotza-deep-forest)]">
-                  Occupancy &amp; Utilization Analytics
+                <h3 className="text-sm font-bold text-[var(--spotza-deep-forest)]">
+                  Claims, Disputes &amp; Bypass Audits
                 </h3>
-                <p className="mt-1 text-xs text-[var(--spotza-text-secondary)]">
-                  Inspect bay occupancy previews, upcoming reservations, and
-                  Delhi NCR locality demand curves.
+                <p className="text-xs text-[var(--spotza-text-secondary)]">
+                  Damage claims &amp; manual override reviews
                 </p>
               </div>
             </div>
@@ -785,24 +1200,16 @@ export function AdminDashboard({
           <Card
             padding="md"
             className="cursor-pointer transition-all hover:border-[var(--spotza-emerald)] hover:shadow-sm"
-            onClick={() => setActiveModule('bookings')}
+            onClick={() => navigate(ADMIN_ROUTES.BUSINESS_MODELS)}
           >
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--spotza-warm-white)]">
-                  <CalendarCheck className="h-5 w-5 text-[var(--spotza-emerald)]" />
-                </div>
-                <Badge variant="info" showIcon={false}>
-                  Sample Ledger
-                </Badge>
-              </div>
+            <div className="flex items-center gap-3">
+              <MessageSquare className="h-5 w-5 text-[var(--spotza-emerald)]" />
               <div>
-                <h3 className="text-base font-bold text-[var(--spotza-deep-forest)]">
-                  Bookings &amp; Payment Ledger
+                <h3 className="text-sm font-bold text-[var(--spotza-deep-forest)]">
+                  SPOTZA Commercial Models
                 </h3>
-                <p className="mt-1 text-xs text-[var(--spotza-text-secondary)]">
-                  Audit transaction references, webhook states, refunds, and
-                  concurrency-safe reservation locks.
+                <p className="text-xs text-[var(--spotza-text-secondary)]">
+                  Marketplace &amp; SaaS boundary governance
                 </p>
               </div>
             </div>
@@ -811,106 +1218,22 @@ export function AdminDashboard({
           <Card
             padding="md"
             className="cursor-pointer transition-all hover:border-[var(--spotza-emerald)] hover:shadow-sm"
-            onClick={() => setActiveModule('disputes')}
+            onClick={() => navigate(AUTH_ROUTES.ROLE_SELECTION)}
           >
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--spotza-warm-white)]">
-                  <MessageSquare className="h-5 w-5 text-[var(--spotza-emerald)]" />
-                </div>
-                <Badge variant="default" showIcon={false}>
-                  Preview Ready
-                </Badge>
-              </div>
+            <div className="flex items-center gap-3">
+              <CheckCircle2 className="h-5 w-5 text-[var(--spotza-emerald)]" />
               <div>
-                <h3 className="text-base font-bold text-[var(--spotza-deep-forest)]">
-                  Complaints &amp; Dispute Management
+                <h3 className="text-sm font-bold text-[var(--spotza-deep-forest)]">
+                  Switch Role / Context
                 </h3>
-                <p className="mt-1 text-xs text-[var(--spotza-text-secondary)]">
-                  Resolve driver access issues, parking disputes, and
-                  cancellation inquiries with internal notes.
+                <p className="text-xs text-[var(--spotza-text-secondary)]">
+                  Inspect Driver, Owner, or Partner views
                 </p>
               </div>
             </div>
           </Card>
         </div>
       </section>
-
-      {/* Honest Frontend Stabilization vs Backend Readiness Overview */}
-      <Card
-        header={
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <FileText className="h-5 w-5 text-[var(--spotza-emerald)]" />
-              <h2 className="text-base font-bold text-[var(--spotza-deep-forest)]">
-                Platform Architecture &amp; Integration Status
-              </h2>
-            </div>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => navigate(AUTH_ROUTES.ROLE_SELECTION)}
-            >
-              Role Selection
-            </Button>
-          </div>
-        }
-      >
-        <div className="grid gap-3 text-sm text-[var(--spotza-text-secondary)] sm:grid-cols-2">
-          <div className="flex items-start gap-2.5 rounded-xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-white)] p-3">
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--spotza-emerald)]" />
-            <div>
-              <p className="font-bold text-[var(--spotza-deep-forest)]">
-                Frontend Architecture Stabilized
-              </p>
-              <p className="text-xs">
-                Strict TypeScript models, ErrorBoundary protection, 404 route
-                handling, RoleGuard admin protection, and responsive workspaces
-                are active.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-start gap-2.5 rounded-xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-white)] p-3">
-            <Clock className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-            <div>
-              <p className="font-bold text-[var(--spotza-deep-forest)]">
-                Database Migrations &amp; RLS Pending
-              </p>
-              <p className="text-xs">
-                PostgreSQL tables, exclusion constraints, exact-location privacy
-                views, and live admin operational queries await schema execution.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-start gap-2.5 rounded-xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-white)] p-3">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-            <div>
-              <p className="font-bold text-[var(--spotza-deep-forest)]">
-                Payment Gateway &amp; Payouts Pending
-              </p>
-              <p className="text-xs">
-                Driver checkout and owner/partner earnings ledgers operate in UI
-                preview mode until payment webhooks and settlement APIs connect.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-start gap-2.5 rounded-xl border border-[var(--spotza-border-subtle)] bg-[var(--spotza-white)] p-3">
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--spotza-emerald)]" />
-            <div>
-              <p className="font-bold text-[var(--spotza-deep-forest)]">
-                Map &amp; Cost-Control Fail-Safe Active
-              </p>
-              <p className="text-xs">
-                Paid map and geocoding providers stay disabled until both
-                database feature flags and public environment keys are configured.
-              </p>
-            </div>
-          </div>
-        </div>
-      </Card>
     </Container>
   );
 }

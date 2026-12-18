@@ -67,8 +67,19 @@ export interface BookingRecord {
   bookingStatus: string;
   paymentStatus: string;
   paymentSubStatus: string;
+  refundStatus?: string;
   paymentMethod?: string;
+  cancellationReason?: string | null;
   expiresAt?: string | null;
+  entryOtp?: string | null;
+  exitOtp?: string | null;
+  otpAttempts?: number;
+  otpLockedUntil?: string | null;
+  cashPaymentStatus?: 'not_cash' | 'cash_due' | 'pending_collection' | 'paid_cash';
+  entryVerifiedAt?: string | null;
+  exitVerifiedAt?: string | null;
+  chargeableOvertimeMinutes?: number;
+  extraTimeCharge?: number;
   createdAt: string;
 }
 
@@ -372,8 +383,19 @@ export const bookingService = {
       bookingStatus: b.booking_status,
       paymentStatus: b.payment_status,
       paymentSubStatus: b.payment_sub_status || 'pending',
+      refundStatus: b.refund_status,
       paymentMethod: b.payment_method ?? undefined,
+      cancellationReason: b.cancellation_reason ?? null,
       expiresAt: b.expires_at ?? null,
+      entryOtp: b.entry_otp ?? null,
+      exitOtp: b.exit_otp ?? null,
+      otpAttempts: Number(b.otp_attempts ?? 0),
+      otpLockedUntil: b.otp_locked_until ?? null,
+      cashPaymentStatus: b.cash_payment_status ?? 'not_cash',
+      entryVerifiedAt: b.entry_verified_at ?? null,
+      exitVerifiedAt: b.exit_verified_at ?? null,
+      chargeableOvertimeMinutes: Number(b.chargeable_overtime_minutes ?? 0),
+      extraTimeCharge: Number(b.extra_time_charge ?? 0),
       createdAt: b.created_at,
     }));
 
@@ -424,8 +446,19 @@ export const bookingService = {
       bookingStatus: b.booking_status,
       paymentStatus: b.payment_status,
       paymentSubStatus: b.payment_sub_status || 'pending',
+      refundStatus: b.refund_status,
       paymentMethod: b.payment_method ?? undefined,
+      cancellationReason: b.cancellation_reason ?? null,
       expiresAt: b.expires_at ?? null,
+      entryOtp: b.entry_otp ?? null,
+      exitOtp: b.exit_otp ?? null,
+      otpAttempts: Number(b.otp_attempts ?? 0),
+      otpLockedUntil: b.otp_locked_until ?? null,
+      cashPaymentStatus: b.cash_payment_status ?? 'not_cash',
+      entryVerifiedAt: b.entry_verified_at ?? null,
+      exitVerifiedAt: b.exit_verified_at ?? null,
+      chargeableOvertimeMinutes: Number(b.chargeable_overtime_minutes ?? 0),
+      extraTimeCharge: Number(b.extra_time_charge ?? 0),
       createdAt: b.created_at,
     }));
 

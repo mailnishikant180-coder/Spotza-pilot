@@ -1,4 +1,3 @@
-import { timingSafeEqual } from 'node:crypto';
 import type {
   AdminActionKey,
   AdminModuleKey,
@@ -165,10 +164,15 @@ function normalizeEmail(value: string): string {
 }
 
 function safeCompareSecret(provided: string, expected: string): boolean {
-  const a = Buffer.from(provided, 'utf8');
-  const b = Buffer.from(expected, 'utf8');
-  if (a.length !== b.length) return false;
-  return timingSafeEqual(a, b);
+  const encoder = new TextEncoder();
+  const a = encoder.encode(provided);
+  const b = encoder.encode(expected);
+  if (a.length === 0 || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
+  }
+  return diff === 0;
 }
 
 function ok<T>(status: number, data: T): HandlerResponse<T> {
@@ -415,9 +419,15 @@ export async function authenticateAdminActor(
     };
   }
 
-  const metaSessionVersion = Number(authUser.app_metadata?.session_version ?? account.session_version);
+  const rawClaimSessionVersion = authUser.app_metadata?.session_version;
+  const metaSessionVersion =
+    rawClaimSessionVersion === undefined || rawClaimSessionVersion === null
+      ? account.session_version > 1
+        ? 0
+        : 1
+      : Number(rawClaimSessionVersion);
   if (
-    Number.isFinite(metaSessionVersion) &&
+    !Number.isFinite(metaSessionVersion) ||
     metaSessionVersion < account.session_version
   ) {
     return {

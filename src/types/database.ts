@@ -99,7 +99,6 @@ export type DbComplaintActorRole =
   | 'driver'
   | 'owner'
   | 'operator'
-  | 'gatekeeper'
   | 'staff'
   | 'admin';
 
@@ -596,6 +595,15 @@ export type BookingRow = {
   payment_method: string | null;
   cancellation_reason: string | null;
   expires_at: string | null;
+  entry_otp?: string | null;
+  exit_otp?: string | null;
+  otp_attempts?: number;
+  otp_locked_until?: string | null;
+  cash_payment_status?: 'not_cash' | 'cash_due' | 'pending_collection' | 'paid_cash';
+  entry_verified_at?: string | null;
+  exit_verified_at?: string | null;
+  chargeable_overtime_minutes?: number;
+  extra_time_charge?: number;
   created_at: string;
   updated_at: string;
 };
@@ -1152,7 +1160,7 @@ export type FacilityComplaintRow = {
   listing_id: string;
   booking_id: string | null;
   submitted_by_user_id: string | null;
-  submitted_by_role: Exclude<DbComplaintActorRole, 'staff'>;
+  submitted_by_role: DbComplaintActorRole;
   category: DbComplaintCategory;
   subject: string;
   description: string;
@@ -1171,7 +1179,7 @@ export type FacilityComplaintInsert = {
   listing_id: string;
   booking_id?: string | null;
   submitted_by_user_id?: string | null;
-  submitted_by_role?: Exclude<DbComplaintActorRole, 'staff'>;
+  submitted_by_role?: DbComplaintActorRole;
   category: DbComplaintCategory;
   subject: string;
   description: string;
@@ -1189,7 +1197,7 @@ export type FacilityComplaintResponseRow = {
   id: string;
   complaint_id: string;
   responder_user_id: string;
-  responder_role: Exclude<DbComplaintActorRole, 'gatekeeper'>;
+  responder_role: DbComplaintActorRole;
   message: string;
   attachment_paths: string[];
   created_at: string;
@@ -1199,9 +1207,69 @@ export type FacilityComplaintResponseInsert = {
   id?: string;
   complaint_id: string;
   responder_user_id: string;
-  responder_role: Exclude<DbComplaintActorRole, 'gatekeeper'>;
+  responder_role: DbComplaintActorRole;
   message: string;
   attachment_paths?: string[];
+};
+
+export type ManualBypassAuditRow = {
+  audit_id: string;
+  booking_id: string | null;
+  facility_id: string;
+  vehicle_registration: string;
+  coupon_reference: string;
+  staff_user_id: string;
+  gatekeeper_id?: string | null;
+  action_type: 'entry' | 'exit';
+  reason_category:
+    | 'phone_unavailable'
+    | 'otp_not_received'
+    | 'network_failure'
+    | 'service_failure'
+    | 'device_malfunction'
+    | 'other';
+  written_explanation: string | null;
+  automated_verification_result: 'verified' | 'rejected' | 'requires_review';
+  business_partner_flagged: boolean;
+  central_admin_flagged: boolean;
+  investigation_status: 'pending' | 'investigated' | 'resolved';
+  investigation_notes: string | null;
+  created_at: string;
+};
+
+export type BusinessPayoutSettingRow = {
+  setting_id: string;
+  partner_id: string;
+  agreed_commission_pct: number;
+  gross_booking_revenue: number;
+  spotza_commission_total: number;
+  refund_deductions: number;
+  net_payable: number;
+  payout_status: 'pending_approval' | 'approved' | 'disbursed';
+  admin_approved: boolean;
+  approved_at: string | null;
+  updated_at: string;
+};
+
+export type RefundRequestRow = {
+  refund_id: string;
+  booking_id: string;
+  user_id: string;
+  requested_amount: number;
+  cancellation_reason: string;
+  refund_status:
+    | 'refund_requested'
+    | 'admin_review'
+    | 'admin_approved'
+    | 'admin_rejected'
+    | 'refund_initiated'
+    | 'refund_completed'
+    | 'refund_failed';
+  admin_rejection_reason: string | null;
+  target_resolution_deadline: string;
+  resolved_at: string | null;
+  gateway_transaction_id: string | null;
+  created_at: string;
 };
 
 export type AdminAccountRow = {
@@ -1525,6 +1593,24 @@ export type Database = {
         Update: Record<string, never>;
         Relationships: [];
       };
+      manual_bypass_audits: {
+        Row: ManualBypassAuditRow;
+        Insert: Partial<ManualBypassAuditRow>;
+        Update: Partial<ManualBypassAuditRow>;
+        Relationships: [];
+      };
+      business_payout_settings: {
+        Row: BusinessPayoutSettingRow;
+        Insert: Partial<BusinessPayoutSettingRow>;
+        Update: Partial<BusinessPayoutSettingRow>;
+        Relationships: [];
+      };
+      refund_requests: {
+        Row: RefundRequestRow;
+        Insert: Partial<RefundRequestRow>;
+        Update: Partial<RefundRequestRow>;
+        Relationships: [];
+      };
     };
     Views: {
       public_parking_discovery: {
@@ -1669,6 +1755,125 @@ export type Database = {
           p_reason?: string;
         };
         Returns: AdminAccountRow;
+      };
+      confirm_pay_at_facility: {
+        Args: {
+          p_booking_id: string;
+        };
+        Returns: {
+          ok: boolean;
+          booking_status: string | null;
+          payment_status: string | null;
+          cash_payment_status: string | null;
+          entry_otp: string | null;
+          exit_otp: string | null;
+          error_code: string | null;
+          error_message: string | null;
+        }[];
+      };
+      verify_gate_otp: {
+        Args: {
+          p_booking_id: string;
+          p_action_type: 'entry' | 'exit';
+          p_otp: string;
+        };
+        Returns: {
+          ok: boolean;
+          booking_status: string | null;
+          chargeable_overtime_minutes: number;
+          extra_time_charge: number;
+          verified_at: string | null;
+          error_code: string | null;
+          error_message: string | null;
+        }[];
+      };
+      perform_manual_gate_bypass: {
+        Args: {
+          p_booking_id: string;
+          p_action_type: 'entry' | 'exit';
+          p_vehicle_registration: string;
+          p_coupon_reference: string;
+          p_reason_category: string;
+          p_written_explanation?: string | null;
+        };
+        Returns: {
+          ok: boolean;
+          audit_id: string | null;
+          automated_verification_result: string;
+          booking_status: string | null;
+          extra_time_charge: number;
+          error_code: string | null;
+          error_message: string | null;
+        }[];
+      };
+      mark_cash_payment_collected: {
+        Args: {
+          p_booking_id: string;
+        };
+        Returns: {
+          ok: boolean;
+          payment_status: string | null;
+          cash_payment_status: string | null;
+          error_code: string | null;
+          error_message: string | null;
+        }[];
+      };
+      admin_review_listing: {
+        Args: {
+          p_listing_id: string;
+          p_decision: 'approve' | 'reject' | 'suspend';
+          p_notes?: string | null;
+        };
+        Returns: {
+          ok: boolean;
+          status: string | null;
+          error_code: string | null;
+          error_message: string | null;
+        }[];
+      };
+      admin_review_refund_request: {
+        Args: {
+          p_refund_id: string;
+          p_decision: 'approve' | 'reject' | 'complete';
+          p_rejection_reason?: string | null;
+        };
+        Returns: {
+          ok: boolean;
+          refund_status: string | null;
+          error_code: string | null;
+          error_message: string | null;
+        }[];
+      };
+      process_payment_webhook_event: {
+        Args: {
+          p_provider: string;
+          p_event_id: string;
+          p_event_type: string;
+          p_order_id: string;
+          p_provider_payment_id: string | null;
+          p_target_payment_status: string;
+          p_amount: number;
+          p_currency: string;
+          p_signature_verified: boolean;
+          p_payload_sha256: string;
+          p_raw_payload: Record<string, unknown>;
+        };
+        Returns: {
+          ok: boolean;
+          processing_status: string;
+          booking_id: string | null;
+          error_code: string | null;
+          error_message: string | null;
+        }[];
+      };
+      assign_booking_gate_otps: {
+        Args: {
+          p_booking_id: string;
+        };
+        Returns: {
+          entry_otp: string;
+          exit_otp: string;
+        }[];
       };
     };
   };

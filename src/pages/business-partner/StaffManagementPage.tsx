@@ -350,7 +350,7 @@ export function StaffManagementPage() {
           description={
             allowedOrgListingIds.size === 0
               ? 'Create at least one commercial facility first, then invite operational staff.'
-              : 'Invite gatekeepers, site managers, or pricing analysts and bind their access to specific facilities.'
+              : 'Invite facility staff, gate attendants, site managers, or pricing analysts and bind their access to specific facilities.'
           }
           action={
             isOrganizationOwner && allowedOrgListingIds.size > 0 ? (

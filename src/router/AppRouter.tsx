@@ -1,11 +1,9 @@
 import { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { useAuth } from '@/src/app/AuthContext';
-import { LoadingState, WorkspaceSectionShell } from '@/src/components';
+import { LoadingState } from '@/src/components';
 import {
-  ADMIN_ROUTES,
   AUTH_ROUTES,
-  BUSINESS_ROUTES,
   DEV_ROUTES,
   NOTIFICATION_ROUTES,
   PUBLIC_ROUTES,
@@ -31,6 +29,36 @@ const AdminFeatureSettingsPage = lazy(() =>
 const AdminIamPage = lazy(() =>
   import('@/src/pages/admin/AdminIamPage').then((m) => ({
     default: m.AdminIamPage,
+  }))
+);
+const AdminBusinessModelsPage = lazy(() =>
+  import('@/src/pages/admin/AdminBusinessModelsPage').then((m) => ({
+    default: m.AdminBusinessModelsPage,
+  }))
+);
+const AdminClaimsPage = lazy(() =>
+  import('@/src/pages/admin/AdminClaimsPage').then((m) => ({
+    default: m.AdminClaimsPage,
+  }))
+);
+const AdminConnectPage = lazy(() =>
+  import('@/src/pages/admin/AdminConnectPage').then((m) => ({
+    default: m.AdminConnectPage,
+  }))
+);
+const AdminMonitoringPage = lazy(() =>
+  import('@/src/pages/admin/AdminMonitoringPage').then((m) => ({
+    default: m.AdminMonitoringPage,
+  }))
+);
+const AdminStoragePage = lazy(() =>
+  import('@/src/pages/admin/AdminStoragePage').then((m) => ({
+    default: m.AdminStoragePage,
+  }))
+);
+const PartnerIntegrationsPage = lazy(() =>
+  import('@/src/pages/business-partner/PartnerIntegrationsPage').then((m) => ({
+    default: m.PartnerIntegrationsPage,
   }))
 );
 const BusinessDashboard = lazy(() =>
@@ -252,11 +280,7 @@ function AuthenticatedRoleSelectionRoute() {
 /**
  * Shared Operator / Business Partner routes rendered under `/partner` or `/business` alias.
  */
-function renderOperatorRoutes(isBusinessAlias: boolean) {
-  const overviewPath = isBusinessAlias
-    ? BUSINESS_ROUTES.ALIAS_DASHBOARD
-    : BUSINESS_ROUTES.DASHBOARD;
-
+function renderOperatorRoutes() {
   return (
     <>
       <Route index element={<BusinessDashboard initialTab="properties" />} />
@@ -285,17 +309,7 @@ function renderOperatorRoutes(isBusinessAlias: boolean) {
         path="complaints"
         element={<ComplaintsManagementPage roleScope="operator" />}
       />
-      <Route
-        path="integrations"
-        element={
-          <WorkspaceSectionShell
-            title="Integrations"
-            roleLabel="Operator / Business Partner"
-            description="SPOTZA Connect webhooks, ANPR gate hardware bridges, and POS sync endpoints."
-            overviewPath={overviewPath}
-          />
-        }
-      />
+      <Route path="integrations" element={<PartnerIntegrationsPage />} />
       <Route path="profile" element={<BusinessProfile />} />
       <Route path="*" element={<NotFoundPage />} />
     </>
@@ -446,13 +460,13 @@ export function AppRouter() {
               path={ROUTE_NAMESPACES.BUSINESS_PARTNER}
               element={<BusinessLayout />}
             >
-              {renderOperatorRoutes(false)}
+              {renderOperatorRoutes()}
             </Route>
             <Route
               path={ROUTE_NAMESPACES.BUSINESS_ALIAS}
               element={<BusinessLayout />}
             >
-              {renderOperatorRoutes(true)}
+              {renderOperatorRoutes()}
             </Route>
           </Route>
 
@@ -539,15 +553,7 @@ export function AppRouter() {
               >
                 <Route
                   path="business-models"
-                  element={
-                    <WorkspaceSectionShell
-                      title="Business Models"
-                      roleLabel="Admin Command Centre"
-                      description="Governance boundary for SPOTZA revenue, operator partnership, and B2B parking commercial models."
-                      overviewPath={ADMIN_ROUTES.DASHBOARD}
-                      permissionNote="Requires C-suite Master Admin or Principal Admin permission (admin.business_models.manage)."
-                    />
-                  }
+                  element={<AdminBusinessModelsPage />}
                 />
               </Route>
               <Route
@@ -575,18 +581,7 @@ export function AppRouter() {
                   />
                 }
               >
-                <Route
-                  path="claims"
-                  element={
-                    <WorkspaceSectionShell
-                      title="Vehicle Protection & Claims"
-                      roleLabel="Admin Command Centre"
-                      description="Incident review, protection coverage verification, and claim resolution workflows."
-                      overviewPath={ADMIN_ROUTES.DASHBOARD}
-                      permissionNote="Requires admin.claims.manage permission."
-                    />
-                  }
-                />
+                <Route path="claims" element={<AdminClaimsPage />} />
               </Route>
               <Route
                 element={
@@ -613,18 +608,7 @@ export function AppRouter() {
                   />
                 }
               >
-                <Route
-                  path="connect"
-                  element={
-                    <WorkspaceSectionShell
-                      title="SPOTZA Connect"
-                      roleLabel="Admin Command Centre"
-                      description="Partner API keys, hardware telemetry bridges, and external operator integrations."
-                      overviewPath={ADMIN_ROUTES.DASHBOARD}
-                      permissionNote="Requires Head Admin or higher permission (admin.connect.manage)."
-                    />
-                  }
-                />
+                <Route path="connect" element={<AdminConnectPage />} />
               </Route>
               <Route
                 element={
@@ -682,18 +666,7 @@ export function AppRouter() {
                   />
                 }
               >
-                <Route
-                  path="monitoring"
-                  element={
-                    <WorkspaceSectionShell
-                      title="System Monitoring"
-                      roleLabel="Admin Command Centre"
-                      description="Platform runtime health, Supabase edge function latency, and webhook audit streams."
-                      overviewPath={ADMIN_ROUTES.DASHBOARD}
-                      permissionNote="Requires C-suite Master Admin or Principal Admin permission (admin.monitoring.view)."
-                    />
-                  }
-                />
+                <Route path="monitoring" element={<AdminMonitoringPage />} />
               </Route>
               <Route
                 element={
@@ -705,18 +678,7 @@ export function AppRouter() {
                   />
                 }
               >
-                <Route
-                  path="storage"
-                  element={
-                    <WorkspaceSectionShell
-                      title="Storage Management"
-                      roleLabel="Admin Command Centre"
-                      description="Facility photo buckets, KYC document retention, and media storage quotas."
-                      overviewPath={ADMIN_ROUTES.DASHBOARD}
-                      permissionNote="Requires C-suite Master Admin or Principal Admin permission (admin.storage.manage)."
-                    />
-                  }
-                />
+                <Route path="storage" element={<AdminStoragePage />} />
               </Route>
               <Route path="*" element={<NotFoundPage />} />
             </Route>

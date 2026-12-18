@@ -71,7 +71,7 @@ export interface DemoParkingSpace {
   ownerPlaceholderRole: string;
   imageUrl: string;
   description: string;
-  isDemoData: true;
+  isDemoData: boolean;
 }
 
 export interface PopularDemoLocation {

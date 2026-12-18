@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ArrowRight,
   Clock,
@@ -18,17 +18,27 @@ import {
   Container,
   Divider,
 } from '@/src/components';
-import { DRIVER_ROUTES } from '@/src/constants/routes';
-import { bookingService } from '@/src/services';
+import { AUTH_ROUTES, DRIVER_ROUTES } from '@/src/constants/routes';
+import {
+  bookingService,
+  paymentGatewayAdapter,
+  type CheckoutPaymentChannel,
+  type GatewayCheckoutSession,
+} from '@/src/services';
 import { useDriverState } from '@/src/pages/driver/context/DriverStateContext';
 import type {
   BookingDurationMode,
+  DemoParkingSpace,
   VehicleCategory,
 } from '@/src/pages/driver/types/driver.types';
 import {
   calculateEstimatedBookingPrice,
   formatCurrency,
 } from '@/src/pages/driver/utils/parkingFilters';
+import type {
+  CalculateBookingQuoteResultRow,
+  PublicParkingDiscoveryRow,
+} from '@/src/types/database';
 import { cn } from '@/src/utils/cn';
 
 export type PaymentMethodId =
@@ -41,10 +51,10 @@ export type PaymentMethodId =
 
 interface PaymentMethodOption {
   id: PaymentMethodId;
+  channel: CheckoutPaymentChannel;
   title: string;
   subtitle: string;
   isOnline: boolean;
-  requiresOwnerApproval: boolean;
   icon: typeof CreditCard;
 }
 
@@ -56,56 +66,49 @@ interface PaymentNavigationState {
   vehicleId?: string | null;
   vehicleLabel?: string;
   vehicleCategory?: VehicleCategory;
+  serverQuote?: CalculateBookingQuoteResultRow | null;
 }
 
 const PAYMENT_OPTIONS: readonly PaymentMethodOption[] = [
   {
     id: 'upi',
+    channel: 'upi',
     title: 'UPI (GPay, PhonePe, Paytm)',
-    subtitle: 'Instant UPI transfer preview with zero gateway surcharge',
+    subtitle: 'Instant UPI transfer via server-verified payment gateway',
     isOnline: true,
-    requiresOwnerApproval: false,
     icon: Wallet,
   },
   {
     id: 'credit_card',
+    channel: 'card',
     title: 'Credit Card',
-    subtitle: 'Visa, Mastercard, RuPay & Amex supported (Preview)',
+    subtitle: 'Visa, Mastercard, RuPay & Amex supported',
     isOnline: true,
-    requiresOwnerApproval: false,
     icon: CreditCard,
   },
   {
     id: 'debit_card',
+    channel: 'card',
     title: 'Debit Card',
-    subtitle: 'Major domestic and international debit cards (Preview)',
+    subtitle: 'Major domestic and international debit cards',
     isOnline: true,
-    requiresOwnerApproval: false,
     icon: CreditCard,
   },
   {
     id: 'net_banking',
+    channel: 'netbanking',
     title: 'Net Banking',
-    subtitle: 'Bank transfer gateway selection preview',
+    subtitle: 'Verified bank transfer gateway checkout',
     isOnline: true,
-    requiresOwnerApproval: false,
     icon: ShieldCheck,
   },
   {
-    id: 'wallet',
-    title: 'Digital Wallets',
-    subtitle: 'Mobile wallet checkout preview',
-    isOnline: true,
-    requiresOwnerApproval: false,
-    icon: Wallet,
-  },
-  {
     id: 'cash',
+    channel: 'cash',
     title: 'Cash on Arrival / Pay at Parking',
     subtitle:
-      'Pay directly to the parking operator at entrance (Subject to host approval)',
+      'Reserve bay now with instant 4-digit Entry/Exit OTPs and pay cash to gate attendant',
     isOnline: false,
-    requiresOwnerApproval: true,
     icon: Clock,
   },
 ];
@@ -130,6 +133,59 @@ function mapDurationModeToDb(
   return mode;
 }
 
+function mapLiveListingToSpace(row: PublicParkingDiscoveryRow): DemoParkingSpace {
+  const hourly = Number(row.hourly_base_rate ?? 50);
+  const daily = Number(row.daily_base_rate ?? hourly * 6);
+  const facilities = row.facilities ?? [];
+
+  return {
+    id: row.listing_id,
+    name: row.title,
+    area: `${row.locality}, ${row.city}`,
+    locality: row.locality,
+    city: row.city,
+    state: row.state,
+    country: row.country || 'India',
+    pincode: '',
+    landmark: row.landmark ?? undefined,
+    address: row.landmark
+      ? `${row.locality}, ${row.city} (Near ${row.landmark})`
+      : `${row.locality}, ${row.city}`,
+    distanceKm: 0,
+    coordinates:
+      typeof row.latitude === 'number' && typeof row.longitude === 'number'
+        ? { latitude: row.latitude, longitude: row.longitude }
+        : { latitude: 28.5494, longitude: 77.2519 },
+    hourlyRate: hourly,
+    dailyCap: daily,
+    parkingType: row.property_type || 'commercial_lot',
+    coverage: row.covered ? 'covered' : 'uncovered',
+    availabilityStatus: row.total_capacity > 0 ? 'available' : 'full',
+    availabilityLabel:
+      row.total_capacity > 0 ? `${row.total_capacity} Bays` : 'Full',
+    mapZoneLabel: row.locality,
+    compatibleVehicles: ['car', 'two-wheeler', 'suv'],
+    facilities: [
+      ...(row.has_ev_charging ? (['ev-charging'] as const) : []),
+      ...(facilities.includes('cctv') ? (['cctv-security'] as const) : []),
+      ...(facilities.includes('twenty_four_hour_access')
+        ? (['24-hour-access'] as const)
+        : []),
+    ],
+    securityInfo: facilities.includes('cctv')
+      ? 'CCTV & Gate Verification'
+      : 'Verified SPOTZA Partner Gate',
+    operatingHours: facilities.includes('twenty_four_hour_access')
+      ? '24 Hours'
+      : 'Scheduled Operating Hours',
+    ownerPlaceholderName: 'Verified SPOTZA Partner',
+    ownerPlaceholderRole: 'Facility Operator',
+    imageUrl: '',
+    description: row.description || 'Verified SPOTZA parking facility.',
+    isDemoData: false,
+  };
+}
+
 export function PaymentSelectionPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -143,36 +199,22 @@ export function PaymentSelectionPage() {
     defaultVehicle,
     searchCriteria,
     addDemoPreviewBooking,
+    notify,
   } = useDriverState();
 
-  const [selectedMethod, setSelectedMethod] = useState<PaymentMethodId>('upi');
+  const [selectedMethod, setSelectedMethod] = useState<PaymentMethodId>('cash');
   const [upiIdInput, setUpiIdInput] = useState('');
   const [isProcessingPayment, setIsProcessingPayment] = useState(false);
   const [paymentError, setPaymentError] = useState<string | null>(null);
+  const [checkoutSession, setCheckoutSession] =
+    useState<GatewayCheckoutSession | null>(null);
 
-  const space = parkingSpaces.find((item) => item.id === id);
-  const liveListing = !space
-    ? liveConfirmedListings.find((item) => item.listing_id === id) ?? null
-    : null;
-
-  if (!space && liveListing) {
-    return (
-      <Container maxWidth="md" className="space-y-4 py-12">
-        <Alert variant="warning" title="Live Checkout Pending Backend Migrations">
-          Live payment and atomic reservation RPCs for{' '}
-          <strong>{liveListing.title}</strong> require database migrations and
-          live payment gateway configuration before charges can be processed.
-        </Alert>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => navigate(`/driver/parking/${liveListing.listing_id}`)}
-        >
-          Back to Listing Details
-        </Button>
-      </Container>
-    );
-  }
+  const space = useMemo<DemoParkingSpace | null>(() => {
+    const demoMatch = parkingSpaces.find((item) => item.id === id);
+    if (demoMatch) return demoMatch;
+    const liveMatch = liveConfirmedListings.find((item) => item.listing_id === id);
+    return liveMatch ? mapLiveListingToSpace(liveMatch) : null;
+  }, [id, liveConfirmedListings, parkingSpaces]);
 
   if (!space) {
     return (
@@ -194,6 +236,7 @@ export function PaymentSelectionPage() {
     );
   }
 
+  const gatewayReadiness = paymentGatewayAdapter.resolveReadiness();
   const entryDate = navState?.entryDate ?? searchCriteria.date;
   const entryTime = navState?.entryTime ?? searchCriteria.arrivalTime;
   const durationMode: BookingDurationMode = navState?.durationMode ?? 'hourly';
@@ -202,7 +245,7 @@ export function PaymentSelectionPage() {
       ? navState.durationHours
       : 2;
   const vehicleLabel =
-    navState?.vehicleLabel ?? defaultVehicle?.label ?? 'Default Demo Vehicle';
+    navState?.vehicleLabel ?? defaultVehicle?.label ?? 'Default Vehicle';
   const vehicleCategory =
     navState?.vehicleCategory ?? defaultVehicle?.category ?? 'car';
 
@@ -213,47 +256,61 @@ export function PaymentSelectionPage() {
     durationMode,
     space.monthlyRate
   );
-  const baseAmount = priceEstimate.subtotal;
-  const serviceFee = priceEstimate.serviceEstimate;
-  const taxAmount = Number(((baseAmount + serviceFee) * 0.18).toFixed(2));
-  const totalPayable = Number((baseAmount + serviceFee + taxAmount).toFixed(2));
+  const serverQuote = navState?.serverQuote ?? null;
+  const baseAmount = serverQuote
+    ? Number(serverQuote.base_amount)
+    : priceEstimate.subtotal;
+  const serviceFee = serverQuote
+    ? Number(serverQuote.driver_fee_amount)
+    : priceEstimate.serviceEstimate;
+  const taxAmount = serverQuote
+    ? Number(serverQuote.tax_amount)
+    : Number(((baseAmount + serviceFee) * 0.18).toFixed(2));
+  const totalPayable = serverQuote
+    ? Number(serverQuote.total_amount)
+    : Number((baseAmount + serviceFee + taxAmount).toFixed(2));
 
   const durationSummaryLabel =
     durationMode === 'monthly'
-      ? '1 Month (Demo Pass)'
+      ? '1 Month'
       : durationMode === 'weekly'
-        ? '1 Week (Weekly Pass Preview)'
+        ? '1 Week'
         : durationMode === 'daily'
           ? '24 hours (Daily Cap)'
           : durationMode === 'custom'
             ? `Custom (${durationHours} ${durationHours === 1 ? 'hour' : 'hours'})`
             : `${durationHours} ${durationHours === 1 ? 'hour' : 'hours'} (Hourly)`;
 
+  const selectedOption =
+    PAYMENT_OPTIONS.find((item) => item.id === selectedMethod) ?? PAYMENT_OPTIONS[0];
+
   const handleConfirmPayment = async () => {
     if (selectedMethod === 'upi' && !upiIdInput.trim()) {
       setPaymentError(
-        'Please enter a valid UPI ID (e.g., username@okaxis) to preview UPI checkout.'
+        'Please enter a valid UPI ID / VPA (e.g., driver@okaxis) before continuing.'
       );
       return;
     }
-    setPaymentError(null);
-    setIsProcessingPayment(true);
 
-    try {
-      // Demo sample listings use synthetic IDs (`demo-spot-*`) that are not UUIDs
-      // in Supabase `parking_listings`; only attempt RPC if this is not a demo spot.
-      if (isLiveBackend && authUser && !space.isDemoData) {
+    setPaymentError(null);
+
+    if (!space.isDemoData) {
+      if (!isLiveBackend || !authUser) {
+        setPaymentError('Please sign in to place a live facility reservation.');
+        return;
+      }
+
+      setIsProcessingPayment(true);
+      try {
         const bookingRef = `SPT-${Math.floor(100000 + Math.random() * 900000)}`;
         const startDate = new Date(`${entryDate}T${entryTime}:00`);
-        const validStart = Number.isNaN(startDate.getTime())
-          ? new Date()
-          : startDate;
+        const validStart = Number.isNaN(startDate.getTime()) ? new Date() : startDate;
         const startIso = validStart.toISOString();
         const endIso = new Date(
           validStart.getTime() + durationHours * 3600 * 1000
         ).toISOString();
 
-        const res = await bookingService.createAtomicBooking({
+        const atomicRes = await bookingService.createAtomicBooking({
           listingId: space.id,
           parkingSpaceId: null,
           vehicleId: navState?.vehicleId ?? null,
@@ -262,67 +319,139 @@ export function PaymentSelectionPage() {
           vehicleCategory: mapVehicleCategoryToDb(vehicleCategory),
           durationMode: mapDurationModeToDb(durationMode),
           bookingReference: bookingRef,
+          configuredProvider: gatewayReadiness.provider,
         });
 
-        if (!res.ok) {
-          setPaymentError(res.error.message);
+        if (!atomicRes.ok) {
+          setPaymentError(atomicRes.error.message);
           setIsProcessingPayment(false);
           return;
         }
+
+        const gatewaySession = await paymentGatewayAdapter.initiateBookingPayment({
+          bookingId: atomicRes.data.bookingId,
+          bookingReference: atomicRes.data.bookingReference,
+          amount: atomicRes.data.checkout.amount,
+          currency: atomicRes.data.checkout.currency,
+          channel: selectedOption.channel,
+          configuredProvider: gatewayReadiness.provider,
+        });
+
+        setIsProcessingPayment(false);
+
+        if (!gatewaySession.ok) {
+          setPaymentError(gatewaySession.error.message);
+          return;
+        }
+
+        if (gatewaySession.data.mode === 'pay_at_facility_confirmed') {
+          notify(
+            'success',
+            'Pay-at-Facility Confirmed',
+            `Booking ${atomicRes.data.bookingReference} confirmed. Your 4-digit gate Entry & Exit OTPs are ready in My Bookings.`
+          );
+          navigate(DRIVER_ROUTES.BOOKINGS);
+          return;
+        }
+
+        setCheckoutSession(gatewaySession.data);
+      } catch (err: unknown) {
+        setPaymentError(
+          err instanceof Error ? err.message : 'Unable to initialize checkout.'
+        );
+        setIsProcessingPayment(false);
       }
-
-      addDemoPreviewBooking({
-        parkingId: space.id,
-        parkingName: space.name,
-        area: space.area,
-        address: space.address,
-        dateLabel: `${entryDate} (Demo Preview)`,
-        timeRangeLabel:
-          durationMode === 'monthly'
-            ? 'Monthly Demo Pass'
-            : `From ${entryTime} · ${durationHours}h`,
-        durationLabel: durationSummaryLabel,
-        durationHours,
-        vehicleLabel,
-        hourlyRate: space.hourlyRate,
-        estimatedTotal: totalPayable,
-      });
-
-      setIsProcessingPayment(false);
-      navigate(DRIVER_ROUTES.BOOKINGS);
-    } catch (err: unknown) {
-      const message =
-        err instanceof Error ? err.message : 'Payment preview processing failed.';
-      setPaymentError(message);
-      setIsProcessingPayment(false);
+      return;
     }
+
+    setIsProcessingPayment(true);
+    addDemoPreviewBooking({
+      parkingId: space.id,
+      parkingName: space.name,
+      area: space.area,
+      address: space.address,
+      dateLabel: `${entryDate} (Demo Preview)`,
+      timeRangeLabel:
+        durationMode === 'monthly'
+          ? 'Monthly Demo Pass'
+          : `From ${entryTime} · ${durationHours}h`,
+      durationLabel: durationSummaryLabel,
+      durationHours,
+      vehicleLabel,
+      hourlyRate: space.hourlyRate,
+      estimatedTotal: totalPayable,
+    });
+    setIsProcessingPayment(false);
+    navigate(DRIVER_ROUTES.BOOKINGS);
   };
 
   return (
     <Container maxWidth="lg" className="space-y-6 py-6 sm:py-8">
       <header className="space-y-1">
         <div className="flex flex-wrap items-center gap-2">
-          <Badge variant="warning" showIcon={false}>
-            Checkout UI Preview
+          <Badge variant={space.isDemoData ? 'warning' : 'success'} showIcon={false}>
+            {space.isDemoData ? 'Demo Checkout Preview' : 'Live Atomic Checkout'}
           </Badge>
-          <Badge variant="info" showIcon={false}>
-            Payment Gateway Not Connected
+          <Badge
+            variant={gatewayReadiness.canInitiateLiveCharge ? 'success' : 'info'}
+            showIcon={false}
+          >
+            {gatewayReadiness.canInitiateLiveCharge
+              ? `Gateway: ${gatewayReadiness.provider}`
+              : 'Online Gateway: Provider Pending (Pay at Facility Live)'}
           </Badge>
         </div>
         <h1 className="text-2xl font-extrabold tracking-tight text-[var(--spotza-deep-forest)] sm:text-3xl">
           Choose Your Mode of Payment
         </h1>
         <p className="text-xs text-[var(--spotza-text-secondary)] sm:text-sm">
-          Preview payment selection for {space.name}. No real charge or live
-          gateway transaction is executed.
+          {space.isDemoData
+            ? `Preview payment selection for ${space.name}.`
+            : `Complete reservation checkout for ${space.name}. Authoritative server pricing is enforced atomically.`}
         </p>
       </header>
 
-      <Alert variant="warning" title="Demo Checkout Preview Only">
-        Confirming below records a local frontend booking preview entry in{' '}
-        <strong>My Bookings</strong>. Live payment gateway processing is out of
-        scope until backend migrations and payment webhooks are connected.
-      </Alert>
+      {!space.isDemoData && !authUser && (
+        <Alert variant="warning" title="Sign In Required for Live Reservation">
+          Sign in with your driver account before locking a live parking spot.{' '}
+          <button
+            type="button"
+            className="font-bold underline"
+            onClick={() => navigate(AUTH_ROUTES.SIGN_IN)}
+          >
+            Sign In
+          </button>
+        </Alert>
+      )}
+
+      {checkoutSession && (
+        <Alert
+          variant={
+            checkoutSession.mode === 'online_gateway_ready' ? 'success' : 'info'
+          }
+          title={`Booking Hold ${checkoutSession.checkoutDescriptor.bookingReference} Created (${checkoutSession.checkoutDescriptor.bookingStatus})`}
+        >
+          <div className="space-y-2 text-xs">
+            <p>{checkoutSession.userGuidance}</p>
+            <p className="font-mono">
+              Order ID: {checkoutSession.checkoutDescriptor.orderId} · Server Total:{' '}
+              {formatCurrency(
+                checkoutSession.checkoutDescriptor.amount,
+                checkoutSession.checkoutDescriptor.currency === 'USD' ? 'USD' : 'INR'
+              )}
+            </p>
+            <div className="flex flex-wrap gap-2 pt-1">
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => navigate(DRIVER_ROUTES.BOOKINGS)}
+              >
+                Open My Bookings
+              </Button>
+            </div>
+          </div>
+        </Alert>
+      )}
 
       <div className="grid gap-6 lg:grid-cols-12 lg:items-start">
         <div className="space-y-4 lg:col-span-7">
@@ -372,10 +501,10 @@ export function PaymentSelectionPage() {
                           {option.title}
                         </p>
                         <Badge
-                          variant={option.isOnline ? 'success' : 'default'}
+                          variant={option.isOnline ? 'info' : 'success'}
                           showIcon={false}
                         >
-                          {option.isOnline ? 'Online' : 'Pay at Parking'}
+                          {option.isOnline ? 'Online' : 'Instant Gate OTP'}
                         </Badge>
                       </div>
                       <p className="mt-0.5 text-xs text-[var(--spotza-text-secondary)]">
@@ -391,7 +520,7 @@ export function PaymentSelectionPage() {
                             htmlFor="upi-id-input"
                             className="block text-[11px] font-bold text-[var(--spotza-deep-forest)]"
                           >
-                            Enter Sample UPI ID / VPA
+                            Enter UPI ID / VPA
                           </label>
                           <input
                             id="upi-id-input"
@@ -411,7 +540,7 @@ export function PaymentSelectionPage() {
           </Card>
 
           {paymentError && (
-            <Alert variant="error" title="Payment Validation Error">
+            <Alert variant="error" title="Checkout Action Required">
               {paymentError}
             </Alert>
           )}
@@ -422,8 +551,9 @@ export function PaymentSelectionPage() {
               aria-hidden="true"
             />
             <span>
-              Checkout architecture preview — live payment tokens and charges
-              remain disabled until gateway keys are configured on the server.
+              {gatewayReadiness.canInitiateLiveCharge
+                ? 'Online confirmations require verified HMAC-SHA256 webhooks before issuing gate OTPs.'
+                : 'Pay at Facility immediately confirms your bay and issues single-use 4-digit Entry & Exit OTPs. Online payments require server-side webhook secret configuration.'}
             </span>
           </div>
         </div>
@@ -432,7 +562,7 @@ export function PaymentSelectionPage() {
           <Card
             header={
               <h2 className="text-base font-bold text-[var(--spotza-deep-forest)]">
-                Booking Summary (Demo Estimate)
+                Booking Summary {serverQuote ? '(Server Quoted)' : ''}
               </h2>
             }
           >
@@ -475,26 +605,26 @@ export function PaymentSelectionPage() {
 
               <div className="space-y-2 text-xs">
                 <div className="flex justify-between text-[var(--spotza-text-secondary)]">
-                  <span>Parking Base ({priceEstimate.rateLabel})</span>
+                  <span>Parking Base</span>
                   <span className="font-semibold tabular-nums text-[var(--spotza-text-primary)]">
                     {formatCurrency(baseAmount)}
                   </span>
                 </div>
                 <div className="flex justify-between text-[var(--spotza-text-secondary)]">
-                  <span>Estimated Platform Fee (8%)</span>
+                  <span>Platform Fee</span>
                   <span className="font-semibold tabular-nums text-[var(--spotza-text-primary)]">
                     {formatCurrency(serviceFee)}
                   </span>
                 </div>
                 <div className="flex justify-between text-[var(--spotza-text-secondary)]">
-                  <span>Estimated GST / Taxes (18%)</span>
+                  <span>GST / Taxes</span>
                   <span className="font-semibold tabular-nums text-[var(--spotza-text-primary)]">
                     {formatCurrency(taxAmount)}
                   </span>
                 </div>
                 <Divider spacing="sm" />
                 <div className="flex justify-between text-sm font-extrabold text-[var(--spotza-deep-forest)]">
-                  <span>Estimated Total</span>
+                  <span>Total Payable</span>
                   <span className="tabular-nums">
                     {formatCurrency(totalPayable)}
                   </span>
@@ -507,13 +637,17 @@ export function PaymentSelectionPage() {
                   size="lg"
                   fullWidth
                   isLoading={isProcessingPayment}
-                  loadingText="Recording Preview..."
+                  loadingText={space.isDemoData ? 'Recording Preview...' : 'Locking Bay...'}
                   rightIcon={<ArrowRight className="h-4 w-4" />}
                   onClick={() => void handleConfirmPayment()}
                 >
-                  {selectedMethod === 'cash'
-                    ? 'Confirm Cash Booking Preview'
-                    : `Preview Checkout (${formatCurrency(totalPayable)})`}
+                  {space.isDemoData
+                    ? selectedMethod === 'cash'
+                      ? 'Confirm Cash Booking Preview'
+                      : `Preview Checkout (${formatCurrency(totalPayable)})`
+                    : selectedMethod === 'cash'
+                      ? `Confirm Pay at Facility (${formatCurrency(totalPayable)})`
+                      : `Lock Reservation & Proceed (${formatCurrency(totalPayable)})`}
                 </Button>
 
                 <Button
