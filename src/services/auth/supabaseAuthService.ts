@@ -79,6 +79,12 @@ function mapAuthErrorMessage(rawMessage: string): string {
   if (lower.includes('rate limit') || lower.includes('too many requests')) {
     return 'Too many verification attempts. Please wait before requesting another code.';
   }
+  if (
+    lower.includes('invalid api key') ||
+    lower.includes('unauthorized_invalid_api_key')
+  ) {
+    return 'Supabase rejected the configured API key (Invalid API key). Update VITE_SUPABASE_ANON_KEY or VITE_SUPABASE_PUBLISHABLE_KEY in .env.local with the active Publishable / anon key from Supabase Dashboard → Project Settings → API (or remove the Supabase env vars to preview in Demo Mode), then restart the dev server.';
+  }
   return rawMessage;
 }
 
