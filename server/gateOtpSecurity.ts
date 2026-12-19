@@ -5,8 +5,19 @@ export type GatePurpose = 'entry' | 'exit';
 export const GATE_OTP_MAX_ATTEMPTS = 5;
 export const GATE_OTP_LOCKOUT_MS = 15 * 60 * 1000;
 export const GATE_OTP_REISSUE_LIMIT = 3;
-export const GATE_OTP_DEFAULT_TTL_MS = 24 * 60 * 60 * 1000; // 24h fallback when booking window is unavailable
+export const GATE_OTP_DEFAULT_TTL_MINUTES = 60;
+export const GATE_OTP_DEFAULT_TTL_MS = GATE_OTP_DEFAULT_TTL_MINUTES * 60 * 1000;
 export const GATE_QR_DEFAULT_TTL_MS = 30 * 60 * 1000; // 30 minutes
+
+export function resolveGateOtpTtlMs(
+  envMap: Record<string, string | undefined> = process.env
+): number {
+  const parsed = Number(envMap.GATE_OTP_TTL_MINUTES);
+  if (Number.isFinite(parsed) && parsed >= 5 && parsed <= 240) {
+    return Math.floor(parsed) * 60 * 1000;
+  }
+  return GATE_OTP_DEFAULT_TTL_MS;
+}
 
 export interface GateOtpSecretConfig {
   secret: string;
@@ -31,6 +42,7 @@ export interface IssuedGateOtpRecord {
 
 export interface StoredGateOtpVerifier {
   bookingId: string;
+  facilityId?: string | null;
   entryOtpHmac: string | null;
   exitOtpHmac: string | null;
   entrySalt: string | null;
@@ -65,10 +77,55 @@ export interface GateOtpVerifyOutcome {
 export interface SignedQrPayload {
   v: 1;
   bookingId: string;
+  facilityId?: string;
   purpose: GatePurpose;
   jti: string;
   iat: number;
   exp: number;
+}
+
+export const OFFLINE_QR_SECURITY_LIMITATIONS = {
+  offlineReplayPreventionSupported: false,
+  recommendedMaxTtlMinutes: 30,
+  syncRequirement:
+    'Offline gate scanners must enforce local single-use JTI caches and reconcile against consume_gate_qr_and_transition immediately upon reconnect; online verification is required for authoritative replay prevention.',
+} as const;
+
+export const APPROVED_GATE_OTP_WORKFLOW = {
+  model: 'driver_to_operator_submission',
+  staffCanRetrieveStoredOtp: false,
+  staffCanSubmitDriverSharedOtp: true,
+  driverCanRetrieveOwnOtp: true,
+  maxAttempts: GATE_OTP_MAX_ATTEMPTS,
+  lockoutMinutes: 15,
+  maxReissues: GATE_OTP_REISSUE_LIMIT,
+} as const;
+
+export function evaluateOperatorOtpAuthorization(params: {
+  callerUserId: string;
+  bookingDriverUserId: string;
+  bookingListingId: string;
+  requestedFacilityId?: string | null;
+  isAuthorizedFacilityOwnerOrStaff: boolean;
+}): { ok: true; actorRole: 'operator_or_owner' | 'driver' } | { ok: false; code: 'OTP_FACILITY_MISMATCH' | 'FORBIDDEN'; message: string } {
+  if (params.requestedFacilityId && params.requestedFacilityId !== params.bookingListingId) {
+    return {
+      ok: false,
+      code: 'OTP_FACILITY_MISMATCH',
+      message: 'Submitted OTP does not match this parking facility.',
+    };
+  }
+  if (params.isAuthorizedFacilityOwnerOrStaff) {
+    return { ok: true, actorRole: 'operator_or_owner' };
+  }
+  if (params.callerUserId === params.bookingDriverUserId) {
+    return { ok: true, actorRole: 'driver' };
+  }
+  return {
+    ok: false,
+    code: 'FORBIDDEN',
+    message: 'Only authorized facility staff/operators or the booking driver may verify this OTP.',
+  };
 }
 
 let devFallbackSecret: string | null = null;
@@ -116,11 +173,15 @@ export function generateSalt(): string {
 export function computeGateOtpHmac(params: {
   secret: string;
   bookingId: string;
+  facilityId?: string | null;
   purpose: GatePurpose;
   salt: string;
   otp: string;
 }): string {
-  const domainInput = `spotza:gate-otp:v1|${params.bookingId}|${params.purpose}|${params.salt}|${params.otp.trim()}`;
+  const normalizedOtp = params.otp.trim();
+  const domainInput = params.facilityId
+    ? `spotza:gate-otp:v2|${params.bookingId}|${params.facilityId}|${params.purpose}|${params.salt}|${normalizedOtp}`
+    : `spotza:gate-otp:v1|${params.bookingId}|${params.purpose}|${params.salt}|${normalizedOtp}`;
   return createHmac('sha256', params.secret).update(domainInput, 'utf8').digest('hex');
 }
 
@@ -140,13 +201,16 @@ export function constantTimeHexEqual(expectedHex: string, candidateHex: string):
  */
 export function issueGateOtpPair(params: {
   bookingId: string;
+  facilityId?: string | null;
   entryWindowEndIso?: string | null;
   exitWindowEndIso?: string | null;
+  ttlMs?: number;
   secretConfig?: GateOtpSecretConfig;
   nowMs?: number;
 }): IssuedGateOtpRecord {
   const nowMs = params.nowMs ?? Date.now();
   const cfg = params.secretConfig ?? resolveGateOtpSecret();
+  const baseTtlMs = params.ttlMs ?? resolveGateOtpTtlMs();
 
   const entryOtp = generateCsprngGateOtp();
   let exitOtp = generateCsprngGateOtp();
@@ -156,13 +220,18 @@ export function issueGateOtpPair(params: {
 
   const entrySalt = generateSalt();
   const exitSalt = generateSalt();
+  const facilityId = params.facilityId?.trim() || null;
 
   const entryExpiresMs = params.entryWindowEndIso
     ? Math.max(nowMs + 15 * 60 * 1000, Date.parse(params.entryWindowEndIso) + 2 * 60 * 60 * 1000)
-    : nowMs + GATE_OTP_DEFAULT_TTL_MS;
+    : nowMs + baseTtlMs;
   const exitExpiresMs = params.exitWindowEndIso
     ? Math.max(entryExpiresMs + 60 * 60 * 1000, Date.parse(params.exitWindowEndIso) + 6 * 60 * 60 * 1000)
-    : nowMs + GATE_OTP_DEFAULT_TTL_MS * 2;
+    : nowMs + baseTtlMs * 2;
+
+  const versionTag = facilityId && !cfg.keyVersion.endsWith('-fb')
+    ? `${cfg.keyVersion}-fb`
+    : cfg.keyVersion;
 
   return {
     bookingId: params.bookingId,
@@ -171,6 +240,7 @@ export function issueGateOtpPair(params: {
     entryOtpHmac: computeGateOtpHmac({
       secret: cfg.secret,
       bookingId: params.bookingId,
+      facilityId,
       purpose: 'entry',
       salt: entrySalt,
       otp: entryOtp,
@@ -178,13 +248,14 @@ export function issueGateOtpPair(params: {
     exitOtpHmac: computeGateOtpHmac({
       secret: cfg.secret,
       bookingId: params.bookingId,
+      facilityId,
       purpose: 'exit',
       salt: exitSalt,
       otp: exitOtp,
     }),
     entrySalt,
     exitSalt,
-    keyVersion: cfg.keyVersion,
+    keyVersion: versionTag,
     entryExpiresAt: new Date(entryExpiresMs).toISOString(),
     exitExpiresAt: new Date(exitExpiresMs).toISOString(),
     qrEntryJti: randomBytes(12).toString('hex'),
@@ -275,9 +346,13 @@ export function verifyGateOtpAgainstRecord(params: {
     };
   }
 
+  const useFacilityBinding =
+    Boolean(params.record.facilityId) && params.record.keyVersion.endsWith('-fb');
+
   const candidateHmac = computeGateOtpHmac({
     secret: cfg.secret,
     bookingId: params.record.bookingId,
+    facilityId: useFacilityBinding ? params.record.facilityId : null,
     purpose: params.purpose,
     salt,
     otp: normalizedOtp,
@@ -321,6 +396,7 @@ function base64UrlDecode(input: string): string {
  */
 export function issueSignedQrToken(params: {
   bookingId: string;
+  facilityId?: string | null;
   purpose: GatePurpose;
   jti: string;
   ttlMs?: number;
@@ -333,6 +409,7 @@ export function issueSignedQrToken(params: {
   const payload: SignedQrPayload = {
     v: 1,
     bookingId: params.bookingId,
+    ...(params.facilityId ? { facilityId: params.facilityId } : {}),
     purpose: params.purpose,
     jti: params.jti,
     iat: nowSec,
@@ -351,6 +428,7 @@ export function issueSignedQrToken(params: {
 export function verifySignedQrToken(params: {
   token: string;
   expectedPurpose: GatePurpose;
+  expectedFacilityId?: string | null;
   secretConfig?: GateOtpSecretConfig;
   nowMs?: number;
 }): { ok: true; payload: SignedQrPayload } | { ok: false; errorCode: string; errorMessage: string } {
@@ -382,6 +460,17 @@ export function verifySignedQrToken(params: {
     }
     if (parsed.purpose !== params.expectedPurpose) {
       return { ok: false, errorCode: 'QR_PURPOSE_MISMATCH', errorMessage: `QR token is not valid for ${params.expectedPurpose}.` };
+    }
+    if (
+      params.expectedFacilityId &&
+      parsed.facilityId &&
+      parsed.facilityId !== params.expectedFacilityId
+    ) {
+      return {
+        ok: false,
+        errorCode: 'QR_FACILITY_MISMATCH',
+        errorMessage: 'QR token is not valid for this parking facility.',
+      };
     }
     if (typeof parsed.exp !== 'number' || parsed.exp <= nowSec) {
       return { ok: false, errorCode: 'QR_EXPIRED', errorMessage: 'QR token has expired.' };

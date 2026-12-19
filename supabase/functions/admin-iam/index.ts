@@ -122,8 +122,9 @@ serve(async (req: Request) => {
       return jsonResponse(req, result.status, result.body);
     }
 
+    const requireMfa = (Deno.env.get('SPOTZA_REQUIRE_ADMIN_MFA') ?? 'true').toLowerCase() !== 'false';
+
     if (action === 'context' && req.method === 'GET') {
-      const requireMfa = (Deno.env.get('SPOTZA_REQUIRE_ADMIN_MFA') ?? 'true').toLowerCase() !== 'false';
       const authResult = await authenticateAdminActor(store, authHeader, ctx, { requireMfa });
       if (!authResult.ok) {
         return jsonResponse(req, authResult.response.status, authResult.response.body);
@@ -138,11 +139,19 @@ serve(async (req: Request) => {
     }
 
     if (action === 'directory' && req.method === 'GET') {
+      const authResult = await authenticateAdminActor(store, authHeader, ctx, { requireMfa });
+      if (!authResult.ok) {
+        return jsonResponse(req, authResult.response.status, authResult.response.body);
+      }
       const result = await getAdminDirectory(store, authHeader);
       return jsonResponse(req, result.status, result.body);
     }
 
     if (action === 'audit-logs' && req.method === 'GET') {
+      const authResult = await authenticateAdminActor(store, authHeader, ctx, { requireMfa });
+      if (!authResult.ok) {
+        return jsonResponse(req, authResult.response.status, authResult.response.body);
+      }
       const actionType = url.searchParams.get('actionType') ?? undefined;
       const rawLimit = Number(url.searchParams.get('limit') ?? '100');
       const result = await getAdminAuditLogs(store, authHeader, {
@@ -153,18 +162,39 @@ serve(async (req: Request) => {
     }
 
     if (action === 'provision' && req.method === 'POST') {
+      const authResult = await authenticateAdminActor(store, authHeader, ctx, {
+        requireMfa,
+        requireRecentReauth: requireMfa,
+      });
+      if (!authResult.ok) {
+        return jsonResponse(req, authResult.response.status, authResult.response.body);
+      }
       const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
       const result = await provisionAdminAccount(store, authHeader, body, ctx);
       return jsonResponse(req, result.status, result.body);
     }
 
     if (action === 'permissions' && req.method === 'PATCH') {
+      const authResult = await authenticateAdminActor(store, authHeader, ctx, {
+        requireMfa,
+        requireRecentReauth: requireMfa,
+      });
+      if (!authResult.ok) {
+        return jsonResponse(req, authResult.response.status, authResult.response.body);
+      }
       const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
       const result = await updateAdminPermissions(store, authHeader, body, ctx);
       return jsonResponse(req, result.status, result.body);
     }
 
     if (action === 'status' && req.method === 'POST') {
+      const authResult = await authenticateAdminActor(store, authHeader, ctx, {
+        requireMfa,
+        requireRecentReauth: requireMfa,
+      });
+      if (!authResult.ok) {
+        return jsonResponse(req, authResult.response.status, authResult.response.body);
+      }
       const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
       const result = await updateAdminStatus(store, authHeader, body, ctx);
       return jsonResponse(req, result.status, result.body);

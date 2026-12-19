@@ -19,7 +19,7 @@ import {
 } from '../supabase/serviceUtils';
 
 export const SAFE_STAFF_BOOKING_COLUMNS =
-  'id,booking_reference,driver_user_id,listing_id,parking_space_id,vehicle_id,ev_charger_id,requires_ev_charging,start_datetime,end_datetime,vehicle_category,booking_duration_mode,base_amount,ev_charging_amount,service_fee_amount,tax_amount,total_amount,currency,booking_status,payment_status,payment_sub_status,refund_status,payment_method,cancellation_reason,expires_at,otp_attempts,otp_locked_until,cash_payment_status,entry_verified_at,exit_verified_at,chargeable_overtime_minutes,extra_time_charge,created_at,updated_at';
+  'id,booking_reference,driver_user_id,listing_id,parking_space_id,vehicle_id,ev_charger_id,requires_ev_charging,start_datetime,end_datetime,vehicle_category,booking_duration_mode,base_amount,ev_charging_amount,service_fee_amount,tax_amount,total_amount,currency,booking_status,payment_status,payment_sub_status,refund_status,payment_method,cancellation_reason,expires_at,otp_attempts,otp_locked_until,cash_payment_status,entry_verified_at,exit_verified_at,chargeable_overtime_minutes,extra_time_charge,billing_mode,exit_settlement_status,amount_already_paid,final_parking_amount,amount_due,exit_settled_at,exit_settlement_reference,exit_settlement_method,created_at,updated_at';
 
 export interface BookingCreationParams {
   /** Optional consistency check only; server & service always derive identity from active Supabase auth session. */
@@ -83,6 +83,21 @@ export interface BookingRecord {
   exitVerifiedAt?: string | null;
   chargeableOvertimeMinutes?: number;
   extraTimeCharge?: number;
+  billingMode?: 'prepaid' | 'postpaid';
+  exitSettlementStatus?:
+    | 'not_started'
+    | 'EXIT_OTP_VERIFIED'
+    | 'EXIT_CHARGE_CALCULATED'
+    | 'PAYMENT_PENDING'
+    | 'PAYMENT_SUCCESSFUL'
+    | 'CASH_SETTLED'
+    | 'EXIT_COMPLETED';
+  amountAlreadyPaid?: number;
+  finalParkingAmount?: number;
+  amountDue?: number;
+  exitSettledAt?: string | null;
+  exitSettlementReference?: string | null;
+  exitSettlementMethod?: string | null;
   createdAt: string;
 }
 
@@ -399,6 +414,19 @@ export const bookingService = {
       exitVerifiedAt: b.exit_verified_at ?? null,
       chargeableOvertimeMinutes: Number(b.chargeable_overtime_minutes ?? 0),
       extraTimeCharge: Number(b.extra_time_charge ?? 0),
+      billingMode:
+        (b as unknown as Record<string, unknown>).billing_mode === 'prepaid'
+          ? 'prepaid'
+          : (b.payment_status === 'succeeded' || b.payment_status === 'captured') && b.payment_method !== 'cash'
+            ? 'prepaid'
+            : 'postpaid',
+      exitSettlementStatus: ((b as unknown as Record<string, unknown>).exit_settlement_status as BookingRecord['exitSettlementStatus']) ?? 'not_started',
+      amountAlreadyPaid: Number((b as unknown as Record<string, unknown>).amount_already_paid ?? 0),
+      finalParkingAmount: Number((b as unknown as Record<string, unknown>).final_parking_amount ?? (Number(b.total_amount) + Number(b.extra_time_charge ?? 0))),
+      amountDue: Number((b as unknown as Record<string, unknown>).amount_due ?? 0),
+      exitSettledAt: ((b as unknown as Record<string, unknown>).exit_settled_at as string | null) ?? null,
+      exitSettlementReference: ((b as unknown as Record<string, unknown>).exit_settlement_reference as string | null) ?? null,
+      exitSettlementMethod: ((b as unknown as Record<string, unknown>).exit_settlement_method as string | null) ?? null,
       createdAt: b.created_at,
     }));
 
@@ -463,6 +491,19 @@ export const bookingService = {
       exitVerifiedAt: b.exit_verified_at ?? null,
       chargeableOvertimeMinutes: Number(b.chargeable_overtime_minutes ?? 0),
       extraTimeCharge: Number(b.extra_time_charge ?? 0),
+      billingMode:
+        (b as unknown as Record<string, unknown>).billing_mode === 'prepaid'
+          ? 'prepaid'
+          : (b.payment_status === 'succeeded' || b.payment_status === 'captured') && b.payment_method !== 'cash'
+            ? 'prepaid'
+            : 'postpaid',
+      exitSettlementStatus: ((b as unknown as Record<string, unknown>).exit_settlement_status as BookingRecord['exitSettlementStatus']) ?? 'not_started',
+      amountAlreadyPaid: Number((b as unknown as Record<string, unknown>).amount_already_paid ?? 0),
+      finalParkingAmount: Number((b as unknown as Record<string, unknown>).final_parking_amount ?? (Number(b.total_amount) + Number(b.extra_time_charge ?? 0))),
+      amountDue: Number((b as unknown as Record<string, unknown>).amount_due ?? 0),
+      exitSettledAt: ((b as unknown as Record<string, unknown>).exit_settled_at as string | null) ?? null,
+      exitSettlementReference: ((b as unknown as Record<string, unknown>).exit_settlement_reference as string | null) ?? null,
+      exitSettlementMethod: ((b as unknown as Record<string, unknown>).exit_settlement_method as string | null) ?? null,
       createdAt: b.created_at,
     }));
 

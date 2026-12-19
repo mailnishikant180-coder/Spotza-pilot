@@ -481,3 +481,112 @@ export async function checkAdminAuditIntegrityClient(): Promise<
     method: 'GET',
   });
 }
+
+export interface AuditAnchorDeliveryClientResult {
+  verification: AdminAuditIntegrityResult['verification'];
+  deliveryStatus: 'delivered' | 'failed' | 'unconfigured';
+  httpStatus: number | null;
+  destinationHost: string | null;
+  errorMessage: string | null;
+  externalAnchor: AdminAuditIntegrityResult['externalAnchor'];
+}
+
+export async function triggerAuditAnchorClient(): Promise<
+  ServiceResult<AuditAnchorDeliveryClientResult>
+> {
+  return callServerIamApi<AuditAnchorDeliveryClientResult>('/audit-logs/anchor', {
+    method: 'POST',
+  });
+}
+
+export interface MachineIdentitySummary {
+  id: string;
+  facility_id: string | null;
+  identity_name: string;
+  identity_type: string;
+  client_id: string;
+  allowed_scopes: string[];
+  status: string;
+  key_version: number;
+  expires_at: string | null;
+  rotated_at: string | null;
+  revoked_at: string | null;
+  last_used_at: string | null;
+  created_at: string;
+}
+
+export async function listMachineIdentitiesClient(): Promise<
+  ServiceResult<{ identities: MachineIdentitySummary[] }>
+> {
+  const token = await getCurrentAccessToken();
+  if (!token) {
+    return failResult('AUTHENTICATION_REQUIRED', 'Sign in required.', 'supabase');
+  }
+  try {
+    const resp = await fetch('/api/admin/machine-identities', {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const json = (await resp.json().catch(() => null)) as
+      | { ok: true; data: { identities: MachineIdentitySummary[] } }
+      | { ok: false; error?: { code?: string; message?: string } }
+      | null;
+    if (!resp.ok || !json || !json.ok) {
+      return failResult(
+        resp.status === 403 ? 'PERMISSION_DENIED' : 'DATABASE_ERROR',
+        (json && !json.ok ? json.error?.message : null) ?? 'Failed to load machine identities.',
+        'supabase',
+        json && !json.ok ? json.error?.code : undefined
+      );
+    }
+    return okResult(json.data);
+  } catch {
+    return failResult('UNKNOWN_ERROR', 'Unable to reach machine identity endpoint.', 'supabase');
+  }
+}
+
+export async function rotateMachineIdentityClient(identityId: string): Promise<
+  ServiceResult<{
+    id: string;
+    clientId: string;
+    clientSecret: string;
+    keyVersion: number;
+    warning: string;
+  }>
+> {
+  if (!identityId.trim()) return createValidationError('Machine identity ID is required.');
+  const token = await getCurrentAccessToken();
+  if (!token) {
+    return failResult('AUTHENTICATION_REQUIRED', 'Sign in required.', 'supabase');
+  }
+  try {
+    const resp = await fetch(`/api/admin/machine-identities/${encodeURIComponent(identityId)}/rotate`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const json = (await resp.json().catch(() => null)) as
+      | {
+          ok: true;
+          data: {
+            id: string;
+            clientId: string;
+            clientSecret: string;
+            keyVersion: number;
+            warning: string;
+          };
+        }
+      | { ok: false; error?: { code?: string; message?: string } }
+      | null;
+    if (!resp.ok || !json || !json.ok) {
+      return failResult(
+        resp.status === 403 ? 'PERMISSION_DENIED' : 'CONFLICT',
+        (json && !json.ok ? json.error?.message : null) ?? 'Failed to rotate machine credential.',
+        'supabase',
+        json && !json.ok ? json.error?.code : undefined
+      );
+    }
+    return okResult(json.data);
+  } catch {
+    return failResult('UNKNOWN_ERROR', 'Unable to reach machine identity rotation endpoint.', 'supabase');
+  }
+}

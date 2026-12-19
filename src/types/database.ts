@@ -604,6 +604,21 @@ export type BookingRow = {
   exit_verified_at?: string | null;
   chargeable_overtime_minutes?: number;
   extra_time_charge?: number;
+  billing_mode?: 'prepaid' | 'postpaid';
+  exit_settlement_status?:
+    | 'not_started'
+    | 'EXIT_OTP_VERIFIED'
+    | 'EXIT_CHARGE_CALCULATED'
+    | 'PAYMENT_PENDING'
+    | 'PAYMENT_SUCCESSFUL'
+    | 'CASH_SETTLED'
+    | 'EXIT_COMPLETED';
+  amount_already_paid?: number;
+  final_parking_amount?: number;
+  amount_due?: number;
+  exit_settled_at?: string | null;
+  exit_settlement_reference?: string | null;
+  exit_settlement_method?: 'prepaid_covered' | 'online' | 'cash' | 'mixed' | null;
   created_at: string;
   updated_at: string;
 };

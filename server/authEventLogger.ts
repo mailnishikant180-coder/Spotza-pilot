@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 
 export type AuthEventSeverity = 'info' | 'warning' | 'critical';
 export type AuthEventOutcome = 'success' | 'failure' | 'blocked';
@@ -158,7 +158,21 @@ export function verifyAuditChainRecords(
   };
 }
 
-export function buildExternalAnchorPayload(result: AuditChainVerificationResult, nowIso = new Date().toISOString()) {
+export interface ExternalAnchorPayload {
+  service: 'spotza-admin-audit-chain';
+  anchoredAt: string;
+  verified: boolean;
+  checkedCount: number;
+  latestSequenceNo: number | null;
+  latestEntryHash: string | null;
+  anchorDigest: string;
+  note: string;
+}
+
+export function buildExternalAnchorPayload(
+  result: AuditChainVerificationResult,
+  nowIso = new Date().toISOString()
+): ExternalAnchorPayload {
   const anchorDigest = createHash('sha256')
     .update(`${result.latestSequenceNo ?? 0}|${result.latestEntryHash ?? 'EMPTY'}|${nowIso}`)
     .digest('hex');
@@ -173,4 +187,132 @@ export function buildExternalAnchorPayload(result: AuditChainVerificationResult,
     anchorDigest,
     note: 'External WORM/SIEM anchoring is required to defend against privileged database superuser tampering.',
   };
+}
+
+export function signExternalAnchorPayload(rawBody: string, secret: string): string {
+  return createHmac('sha256', secret).update(rawBody, 'utf8').digest('hex');
+}
+
+function isDisallowedAnchorHost(hostname: string, allowLoopback: boolean): boolean {
+  const lower = hostname.toLowerCase();
+  if (lower === '169.254.169.254' || lower.endsWith('.internal')) return true;
+  if (/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(lower)) return true;
+  if (!allowLoopback && (lower === 'localhost' || lower === '127.0.0.1' || lower === '::1')) {
+    return true;
+  }
+  return false;
+}
+
+export interface ExternalAnchorDeliveryResult {
+  deliveryStatus: 'delivered' | 'failed' | 'unconfigured';
+  httpStatus: number | null;
+  destinationHost: string | null;
+  errorMessage: string | null;
+  anchor: ExternalAnchorPayload;
+}
+
+export async function deliverExternalAuditAnchor(params: {
+  anchor: ExternalAnchorPayload;
+  webhookUrl?: string | null;
+  signingSecret?: string | null;
+  isProduction?: boolean;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+}): Promise<ExternalAnchorDeliveryResult> {
+  const rawUrl = (params.webhookUrl ?? '').trim();
+  if (!rawUrl) {
+    return {
+      deliveryStatus: 'unconfigured',
+      httpStatus: null,
+      destinationHost: null,
+      errorMessage: 'SPOTZA_AUDIT_ANCHOR_WEBHOOK_URL is not configured.',
+      anchor: params.anchor,
+    };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return {
+      deliveryStatus: 'failed',
+      httpStatus: null,
+      destinationHost: null,
+      errorMessage: 'SPOTZA_AUDIT_ANCHOR_WEBHOOK_URL is not a valid URL.',
+      anchor: params.anchor,
+    };
+  }
+
+  const isProd = params.isProduction ?? process.env.NODE_ENV === 'production';
+  if (isProd && parsed.protocol !== 'https:') {
+    return {
+      deliveryStatus: 'failed',
+      httpStatus: null,
+      destinationHost: parsed.host,
+      errorMessage: 'External audit anchor webhook must use HTTPS in production.',
+      anchor: params.anchor,
+    };
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return {
+      deliveryStatus: 'failed',
+      httpStatus: null,
+      destinationHost: parsed.host,
+      errorMessage: 'External audit anchor webhook must use http or https.',
+      anchor: params.anchor,
+    };
+  }
+  if (isDisallowedAnchorHost(parsed.hostname, !isProd)) {
+    return {
+      deliveryStatus: 'failed',
+      httpStatus: null,
+      destinationHost: parsed.host,
+      errorMessage: 'External audit anchor host is blocked by egress policy.',
+      anchor: params.anchor,
+    };
+  }
+
+  const rawBody = JSON.stringify(params.anchor);
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'User-Agent': 'spotza-audit-anchor/1.0',
+  };
+  const secret = (params.signingSecret ?? '').trim();
+  if (secret) {
+    headers['X-Spotza-Anchor-Signature'] = `sha256=${signExternalAnchorPayload(rawBody, secret)}`;
+  }
+
+  const doFetch = params.fetchImpl ?? fetch;
+  try {
+    const resp = await doFetch(parsed.toString(), {
+      method: 'POST',
+      headers,
+      body: rawBody,
+      signal: AbortSignal.timeout(params.timeoutMs ?? 5000),
+    });
+    if (!resp.ok) {
+      return {
+        deliveryStatus: 'failed',
+        httpStatus: resp.status,
+        destinationHost: parsed.host,
+        errorMessage: `Anchor endpoint returned HTTP ${resp.status}.`,
+        anchor: params.anchor,
+      };
+    }
+    return {
+      deliveryStatus: 'delivered',
+      httpStatus: resp.status,
+      destinationHost: parsed.host,
+      errorMessage: null,
+      anchor: params.anchor,
+    };
+  } catch (err) {
+    return {
+      deliveryStatus: 'failed',
+      httpStatus: null,
+      destinationHost: parsed.host,
+      errorMessage: err instanceof Error ? err.message.slice(0, 180) : 'Anchor webhook delivery failed.',
+      anchor: params.anchor,
+    };
+  }
 }

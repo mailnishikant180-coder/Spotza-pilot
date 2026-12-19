@@ -122,7 +122,7 @@ export function createApiCorsMiddleware(allowedOrigins: ReadonlySet<string>): Re
       res.setHeader('Access-Control-Allow-Credentials', 'true');
       res.setHeader(
         'Access-Control-Allow-Headers',
-        'Authorization, Content-Type, X-Spotza-Request-Id, X-Spotza-Machine-Id'
+        'Authorization, Content-Type, X-Spotza-Request-Id, X-Spotza-Machine-Id, X-Spotza-Machine-Secret'
       );
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
     }
@@ -207,6 +207,95 @@ export function createEndpointRateLimiters() {
       message: 'Webhook rate limit exceeded.',
     }),
   };
+}
+
+export function resolveRequestTimeoutMs(
+  envMap: Record<string, string | undefined> = process.env
+): number {
+  const parsed = Number(envMap.SPOTZA_REQUEST_TIMEOUT_MS);
+  if (Number.isFinite(parsed) && parsed >= 3_000 && parsed <= 60_000) {
+    return Math.floor(parsed);
+  }
+  return 15_000;
+}
+
+export function createRequestTimeoutMiddleware(timeoutMs: number): RequestHandler {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const timer = setTimeout(() => {
+      if (!res.headersSent) {
+        res.status(504).json({
+          ok: false,
+          error: {
+            code: 'REQUEST_TIMEOUT',
+            message: 'Request exceeded server timeout.',
+          },
+        });
+      }
+      req.destroy();
+    }, timeoutMs);
+    timer.unref?.();
+    res.on('finish', () => clearTimeout(timer));
+    res.on('close', () => clearTimeout(timer));
+    next();
+  };
+}
+
+export interface StartupEnvValidationResult {
+  ok: boolean;
+  isProduction: boolean;
+  errors: string[];
+  warnings: string[];
+}
+
+export function validateServerStartupEnv(
+  envMap: Record<string, string | undefined> = process.env
+): StartupEnvValidationResult {
+  const isProduction = (envMap.NODE_ENV || '').trim().toLowerCase() === 'production';
+  const errors: string[] = [];
+  const warnings: string[] = [];
+
+  const supabaseUrl = (envMap.SUPABASE_URL || envMap.VITE_SUPABASE_URL || '').trim();
+  const serviceRoleKey = (envMap.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  const gateOtpSecret = (envMap.GATE_OTP_HMAC_SECRET || '').trim();
+  const allowedOrigins = (envMap.SPOTZA_ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+
+  if (isProduction) {
+    if (!supabaseUrl || !supabaseUrl.startsWith('https://')) {
+      errors.push('SUPABASE_URL (HTTPS) is required in production.');
+    }
+    if (!serviceRoleKey) {
+      errors.push('SUPABASE_SERVICE_ROLE_KEY is required in production.');
+    }
+    if (gateOtpSecret.length < 32) {
+      errors.push('GATE_OTP_HMAC_SECRET (minimum 32 characters) is required in production.');
+    }
+    if (allowedOrigins.length === 0) {
+      errors.push('SPOTZA_ALLOWED_ORIGINS must specify explicit frontend origins in production.');
+    } else if (allowedOrigins.some((o) => o === '*' || !o.startsWith('https://'))) {
+      errors.push('SPOTZA_ALLOWED_ORIGINS must contain only non-wildcard HTTPS origins in production.');
+    }
+    if ((envMap.VITE_ALLOW_DEMO_MODE || '').trim().toLowerCase() === 'true') {
+      errors.push('VITE_ALLOW_DEMO_MODE must not be true in production.');
+    }
+    if ((envMap.SPOTZA_REQUIRE_ADMIN_MFA || '').trim().toLowerCase() === 'false') {
+      warnings.push('SPOTZA_REQUIRE_ADMIN_MFA=false is ignored in production; AAL2 remains enforced.');
+    }
+    if (!(envMap.SPOTZA_AUDIT_ANCHOR_WEBHOOK_URL || '').trim()) {
+      warnings.push('SPOTZA_AUDIT_ANCHOR_WEBHOOK_URL is unset; external audit anchoring is disabled.');
+    }
+  } else {
+    if (!supabaseUrl || !serviceRoleKey) {
+      warnings.push('Server Supabase env vars unset; protected server routes will return 503.');
+    }
+    if (gateOtpSecret.length < 32) {
+      warnings.push('GATE_OTP_HMAC_SECRET unset; using ephemeral in-memory dev secret.');
+    }
+  }
+
+  return { ok: errors.length === 0, isProduction, errors, warnings };
 }
 
 export function sendSafeServerError(res: Response, status = 500, code = 'INTERNAL_ERROR'): void {

@@ -23,9 +23,15 @@ import {
 } from '@/src/components';
 import { DRIVER_ROUTES } from '@/src/constants/routes';
 import {
+  computeDisplayExitAmounts,
+  ExitSettlementSummaryBlock,
+} from '@/src/components/shared/ExitSettlementSummaryBlock';
+import {
   bookingService,
   buildPrintableReceipt,
+  createExitPaymentOrderViaServer,
   gateOperationsService,
+  getSupabaseClient,
   type BookingRecord,
   type PrintableReceiptData,
 } from '@/src/services';
@@ -229,6 +235,31 @@ export function MyBookings() {
     void loadLiveBookings();
   }, [loadLiveBookings]);
 
+  // Dual-interface sync: listen for authoritative server-side booking/exit settlement changes
+  useEffect(() => {
+    if (!showLiveView || !authUser?.id) return;
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+    const channel = supabase
+      .channel(`driver-exit-settlement-${authUser.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'bookings',
+          filter: `driver_user_id=eq.${authUser.id}`,
+        },
+        () => {
+          void loadLiveBookings();
+        }
+      )
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [authUser?.id, loadLiveBookings, showLiveView]);
+
   const groupedDemo = useMemo(() => {
     const map: Record<DemoBookingStatus, DemoBookingItem[]> = {
       active: [],
@@ -288,8 +319,10 @@ export function MyBookings() {
     }
     notify(
       'success',
-      'Confirmed with 4-Digit Gate OTPs',
-      `Entry OTP: ${res.data.entryOtp} · Exit OTP: ${res.data.exitOtp}`
+      'Confirmed — Pay at Facility',
+      res.data.entryOtp && res.data.exitOtp
+        ? `Entry OTP: ${res.data.entryOtp} · Exit OTP: ${res.data.exitOtp}`
+        : 'Booking confirmed. Open your pass to generate your secure entry & exit OTP / QR codes.'
     );
     await loadLiveBookings();
     setSelectedLiveBooking(null);
@@ -332,6 +365,41 @@ export function MyBookings() {
     setRefundReason('');
     await loadLiveBookings();
     setSelectedLiveBooking(null);
+  };
+
+  const handlePayExitBalanceOnline = async (booking: BookingRecord) => {
+    const supabase = getSupabaseClient();
+    const accessToken = supabase
+      ? (await supabase.auth.getSession()).data.session?.access_token ?? ''
+      : '';
+    if (!accessToken) {
+      notify('error', 'Authentication Required', 'Please sign in again to pay your exit balance.');
+      return;
+    }
+
+    setIsMutatingLive(true);
+    const orderRes = await createExitPaymentOrderViaServer({
+      bookingId: booking.id,
+      accessToken,
+      idempotencyKey: `exit-order-${booking.id}-${computeDisplayExitAmounts(booking).amountDue.toFixed(2)}`,
+    });
+    setIsMutatingLive(false);
+
+    if (!orderRes.ok) {
+      notify('error', 'Online Payment Order Unavailable', orderRes.error.message);
+      return;
+    }
+
+    // Never display payment success until the gateway callback is verified server-side.
+    notify(
+      'info',
+      'Payment Pending Confirmation',
+      `Order ${orderRes.data.orderId} created for ${formatCurrency(
+        orderRes.data.amount,
+        orderRes.data.currency === 'USD' ? 'USD' : 'INR'
+      )}. Exit completes automatically once server-side gateway verification succeeds.`
+    );
+    await loadLiveBookings();
   };
 
   const openReceipt = (booking: BookingRecord) => {
@@ -539,6 +607,11 @@ export function MyBookings() {
                               ? ` · Overtime fee: ${formatCurrency(booking.extraTimeCharge)}`
                               : ''}
                           </p>
+                          {(booking.exitVerifiedAt ||
+                            (booking.exitSettlementStatus && booking.exitSettlementStatus !== 'not_started') ||
+                            (booking.extraTimeCharge ?? 0) > 0) && (
+                            <ExitSettlementSummaryBlock booking={booking} compact />
+                          )}
                           {(booking.entryOtp || booking.exitOtp) && (
                             <div className="flex flex-wrap gap-2 pt-1">
                               {booking.entryOtp && (
@@ -662,6 +735,33 @@ export function MyBookings() {
                   <strong>{selectedLiveBooking.chargeableOvertimeMinutes} min</strong>{' '}
                   at 1.10x hourly rate. Extra charge:{' '}
                   <strong>{formatCurrency(selectedLiveBooking.extraTimeCharge ?? 0)}</strong>.
+                </Alert>
+              )}
+
+            <ExitSettlementSummaryBlock booking={selectedLiveBooking} />
+
+            {selectedLiveBooking.exitVerifiedAt &&
+              computeDisplayExitAmounts(selectedLiveBooking).amountDue > 0 && (
+                <Alert variant="warning" title="Outstanding Exit Balance Due">
+                  Remaining balance of{' '}
+                  <strong>
+                    {formatCurrency(
+                      computeDisplayExitAmounts(selectedLiveBooking).amountDue,
+                      selectedLiveBooking.currency === 'USD' ? 'USD' : 'INR'
+                    )}
+                  </strong>{' '}
+                  must be settled before exit completion. Pay online or hand cash to the
+                  authorized parking operator for confirmation.
+                  <div className="mt-3">
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      isLoading={isMutatingLive}
+                      onClick={() => void handlePayExitBalanceOnline(selectedLiveBooking)}
+                    >
+                      Pay Balance Online
+                    </Button>
+                  </div>
                 </Alert>
               )}
 

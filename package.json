@@ -9,10 +9,12 @@
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit",
+    "lint": "bun run scripts/lint.ts",
     "typecheck": "tsc --noEmit",
+    "validate:migrations": "bun run scripts/validate-migrations.ts",
+    "scan:secrets": "bun run scripts/secret-scan.ts",
     "test": "bun test",
-    "test:security": "bun test tests/system01Security.test.ts tests/migrationAudit.test.ts tests/adminIamSecurity.test.ts tests/paymentWebhooks.test.ts"
+    "test:security": "bun test tests/system01Security.test.ts tests/release1Security.test.ts tests/migrationAudit.test.ts tests/adminIamSecurity.test.ts tests/paymentWebhooks.test.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

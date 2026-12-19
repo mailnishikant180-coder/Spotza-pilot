@@ -35,11 +35,13 @@ export interface ConfirmPayAtFacilityResult {
   bookingStatus: string;
   paymentStatus: string;
   cashPaymentStatus: string;
-  entryOtp: string;
-  exitOtp: string;
+  entryOtp: string | null;
+  exitOtp: string | null;
 }
 
 export interface VerifyGateOtpResult {
+  bookingReference?: string;
+  actionType?: GateActionType;
   bookingStatus: string;
   chargeableOvertimeMinutes: number;
   extraTimeCharge: number;
@@ -262,7 +264,7 @@ export class SupabaseGateOperationsAdapter implements GateOperationsPort {
     }
 
     const row = (data ?? [])[0];
-    if (!row || !row.ok || !row.entry_otp || !row.exit_otp) {
+    if (!row || !row.ok) {
       return failResult(
         row?.error_code === 'FORBIDDEN' ? 'PERMISSION_DENIED' : 'CONFLICT',
         row?.error_message || 'Unable to confirm pay-at-facility booking.',
@@ -275,8 +277,9 @@ export class SupabaseGateOperationsAdapter implements GateOperationsPort {
       bookingStatus: row.booking_status ?? 'confirmed',
       paymentStatus: row.payment_status ?? 'cash_pending',
       cashPaymentStatus: row.cash_payment_status ?? 'cash_due',
-      entryOtp: row.entry_otp,
-      exitOtp: row.exit_otp,
+      // Migrations 0021+ scrub plaintext OTPs in SQL; driver retrieves CSPRNG OTPs via /api/gate/otp/issue
+      entryOtp: row.entry_otp ?? null,
+      exitOtp: row.exit_otp ?? null,
     });
   }
 
@@ -604,6 +607,7 @@ export async function issueDriverGateOtpsViaServer(params: {
 
 export async function verifyGateOtpViaServer(params: {
   bookingId: string;
+  facilityId?: string;
   actionType: GateActionType;
   otp: string;
   accessToken: string;
@@ -622,23 +626,460 @@ export async function verifyGateOtpViaServer(params: {
         bookingId: params.bookingId,
         actionType: params.actionType,
         otp: params.otp.trim(),
+        ...(params.facilityId ? { facilityId: params.facilityId } : {}),
       }),
     });
-    const json = (await resp.json()) as {
+    const json = (await resp.json().catch(() => null)) as {
       ok: boolean;
       data?: VerifyGateOtpResult;
       error?: { code?: string; message?: string };
-    };
-    if (!resp.ok || !json.ok || !json.data) {
+    } | null;
+    if (!resp.ok || !json || !json.ok || !json.data) {
       return failResult(
-        resp.status === 403 ? 'PERMISSION_DENIED' : resp.status === 423 ? 'CONFLICT' : 'VALIDATION_ERROR',
-        json.error?.message || 'Gate OTP verification failed.',
+        resp.status === 403 ? 'PERMISSION_DENIED' : resp.status === 423 || resp.status === 409 ? 'CONFLICT' : 'VALIDATION_ERROR',
+        json?.error?.message || 'Gate OTP verification failed.',
         'supabase',
-        json.error?.code
+        json?.error?.code
       );
     }
     return okResult(json.data);
   } catch {
     return failResult('UNKNOWN_ERROR', 'Unable to reach gate verification service.', 'supabase');
+  }
+}
+
+export interface GateVerificationChallengeSummary {
+  challengeId: string;
+  bookingId: string;
+  facilityId: string;
+  actionType: GateActionType;
+  status: 'pending' | 'verified' | 'rejected' | 'locked' | 'expired' | 'cancelled';
+  failureReason?: string | null;
+  chargeableOvertimeMinutes?: number;
+  extraTimeCharge?: number;
+  expiresAt: string;
+  resolvedAt?: string | null;
+}
+
+export async function verifyGateQrViaServer(params: {
+  token: string;
+  actionType: GateActionType;
+  facilityId?: string;
+  accessToken?: string;
+  machineId?: string;
+  machineSecret?: string;
+}): Promise<
+  ServiceResult<{
+    bookingId: string;
+    facilityId: string;
+    purpose: GateActionType;
+    bookingStatus: string;
+    chargeableOvertimeMinutes: number;
+    extraTimeCharge: number;
+    verifiedAt: string;
+    expiresAt: string;
+  }>
+> {
+  if (!params.token.trim()) {
+    return createValidationError('Signed QR token is required.');
+  }
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (params.machineId && params.machineSecret) {
+    headers['X-Spotza-Machine-Id'] = params.machineId;
+    headers['X-Spotza-Machine-Secret'] = params.machineSecret;
+  } else if (params.accessToken) {
+    headers.Authorization = `Bearer ${params.accessToken}`;
+  } else {
+    return createValidationError('Authentication token or machine credential is required.');
+  }
+
+  try {
+    const resp = await fetch('/api/gate/qr/verify', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        token: params.token.trim(),
+        actionType: params.actionType,
+        ...(params.facilityId ? { facilityId: params.facilityId } : {}),
+      }),
+    });
+    const json = (await resp.json().catch(() => null)) as {
+      ok: boolean;
+      data?: {
+        bookingId: string;
+        facilityId: string;
+        purpose: GateActionType;
+        bookingStatus: string;
+        chargeableOvertimeMinutes: number;
+        extraTimeCharge: number;
+        verifiedAt: string;
+        expiresAt: string;
+      };
+      error?: { code?: string; message?: string };
+    } | null;
+    if (!resp.ok || !json || !json.ok || !json.data) {
+      return failResult(
+        resp.status === 403 ? 'PERMISSION_DENIED' : resp.status === 409 ? 'CONFLICT' : 'VALIDATION_ERROR',
+        json?.error?.message || 'Signed QR verification failed.',
+        'supabase',
+        json?.error?.code
+      );
+    }
+    return okResult(json.data);
+  } catch {
+    return failResult('UNKNOWN_ERROR', 'Unable to reach gate QR verification service.', 'supabase');
+  }
+}
+
+export async function createGateChallengeViaServer(params: {
+  bookingId: string;
+  actionType: GateActionType;
+  accessToken: string;
+}): Promise<ServiceResult<GateVerificationChallengeSummary>> {
+  if (!params.bookingId.trim() || !params.accessToken.trim()) {
+    return createValidationError('Booking ID and staff session token are required.');
+  }
+  try {
+    const resp = await fetch('/api/gate/challenges', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${params.accessToken}`,
+      },
+      body: JSON.stringify({ bookingId: params.bookingId, actionType: params.actionType }),
+    });
+    const json = (await resp.json().catch(() => null)) as {
+      ok: boolean;
+      data?: GateVerificationChallengeSummary;
+      error?: { code?: string; message?: string };
+    } | null;
+    if (!resp.ok || !json || !json.ok || !json.data) {
+      return failResult(
+        resp.status === 403 ? 'PERMISSION_DENIED' : 'CONFLICT',
+        json?.error?.message || 'Unable to initiate gate verification challenge.',
+        'supabase',
+        json?.error?.code
+      );
+    }
+    return okResult(json.data);
+  } catch {
+    return failResult('UNKNOWN_ERROR', 'Unable to reach gate challenge service.', 'supabase');
+  }
+}
+
+export async function getGateChallengeStatusViaServer(params: {
+  challengeId: string;
+  accessToken: string;
+}): Promise<ServiceResult<GateVerificationChallengeSummary>> {
+  try {
+    const resp = await fetch(`/api/gate/challenges/${encodeURIComponent(params.challengeId)}`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${params.accessToken}` },
+    });
+    const json = (await resp.json().catch(() => null)) as {
+      ok: boolean;
+      data?: GateVerificationChallengeSummary;
+      error?: { code?: string; message?: string };
+    } | null;
+    if (!resp.ok || !json || !json.ok || !json.data) {
+      return failResult(
+        resp.status === 403 ? 'PERMISSION_DENIED' : 'NOT_FOUND',
+        json?.error?.message || 'Unable to load gate challenge status.',
+        'supabase',
+        json?.error?.code
+      );
+    }
+    return okResult(json.data);
+  } catch {
+    return failResult('UNKNOWN_ERROR', 'Unable to reach gate challenge service.', 'supabase');
+  }
+}
+
+export async function submitDriverChallengeOtpViaServer(params: {
+  challengeId: string;
+  otp: string;
+  accessToken: string;
+}): Promise<ServiceResult<VerifyGateOtpResult & { challengeId: string; status: 'verified' }>> {
+  if (!validate4DigitOtpFormat(params.otp)) {
+    return createValidationError('Gate OTP must be a 4-digit numeric code.');
+  }
+  try {
+    const resp = await fetch(`/api/gate/challenges/${encodeURIComponent(params.challengeId)}/verify`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${params.accessToken}`,
+      },
+      body: JSON.stringify({ otp: params.otp.trim() }),
+    });
+    const json = (await resp.json().catch(() => null)) as {
+      ok: boolean;
+      data?: VerifyGateOtpResult & { challengeId: string; status: 'verified' };
+      error?: { code?: string; message?: string };
+    } | null;
+    if (!resp.ok || !json || !json.ok || !json.data) {
+      return failResult(
+        resp.status === 403 ? 'PERMISSION_DENIED' : resp.status === 423 ? 'CONFLICT' : 'VALIDATION_ERROR',
+        json?.error?.message || 'Challenge OTP verification failed.',
+        'supabase',
+        json?.error?.code
+      );
+    }
+    return okResult(json.data);
+  } catch {
+    return failResult('UNKNOWN_ERROR', 'Unable to reach gate challenge service.', 'supabase');
+  }
+}
+
+export interface ExitSettlementSummaryDTO {
+  bookingId: string;
+  bookingReference: string;
+  facilityId: string;
+  billingMode: 'prepaid' | 'postpaid';
+  exitSettlementStatus:
+    | 'not_started'
+    | 'EXIT_OTP_VERIFIED'
+    | 'EXIT_CHARGE_CALCULATED'
+    | 'PAYMENT_PENDING'
+    | 'PAYMENT_SUCCESSFUL'
+    | 'CASH_SETTLED'
+    | 'EXIT_COMPLETED';
+  bookingStatus: string;
+  paymentMethod: string;
+  paymentStatus: string;
+  cashPaymentStatus: string;
+  currency: string;
+  baseAmount: number;
+  evChargingAmount: number;
+  serviceFeeAmount: number;
+  taxAmount: number;
+  extraTimeCharge: number;
+  chargeableOvertimeMinutes: number;
+  finalParkingAmount: number;
+  amountAlreadyPaid: number;
+  amountDue: number;
+  settlementConfirmed: boolean;
+  settlementReference: string | null;
+  settlementMethod: string | null;
+  exitVerifiedAt: string | null;
+  exitSettledAt: string | null;
+}
+
+export async function fetchExitSettlementViaServer(params: {
+  bookingId: string;
+  accessToken: string;
+}): Promise<
+  ServiceResult<{
+    summary: ExitSettlementSummaryDTO;
+    events: ReadonlyArray<Record<string, unknown>>;
+    payments: ReadonlyArray<Record<string, unknown>>;
+    cashLedger: Record<string, unknown> | null;
+    adjustments: ReadonlyArray<Record<string, unknown>>;
+  }>
+> {
+  try {
+    const resp = await fetch(
+      `/api/bookings/${encodeURIComponent(params.bookingId)}/exit-settlement`,
+      {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${params.accessToken}` },
+      }
+    );
+    const json = (await resp.json().catch(() => null)) as {
+      ok: boolean;
+      data?: {
+        summary: ExitSettlementSummaryDTO;
+        events: ReadonlyArray<Record<string, unknown>>;
+        payments: ReadonlyArray<Record<string, unknown>>;
+        cashLedger: Record<string, unknown> | null;
+        adjustments: ReadonlyArray<Record<string, unknown>>;
+      };
+      error?: { code?: string; message?: string };
+    } | null;
+    if (!resp.ok || !json || !json.ok || !json.data) {
+      return failResult(
+        resp.status === 403 ? 'PERMISSION_DENIED' : 'NOT_FOUND',
+        json?.error?.message || 'Unable to load exit settlement.',
+        'supabase',
+        json?.error?.code
+      );
+    }
+    return okResult(json.data);
+  } catch {
+    return failResult('UNKNOWN_ERROR', 'Unable to reach exit settlement service.', 'supabase');
+  }
+}
+
+export async function createExitPaymentOrderViaServer(params: {
+  bookingId: string;
+  accessToken: string;
+  provider?: 'razorpay' | 'stripe' | 'custom_partner';
+  idempotencyKey?: string;
+}): Promise<
+  ServiceResult<{
+    paymentId: string;
+    orderId: string;
+    provider: string;
+    amount: number;
+    currency: string;
+    status: string;
+  }>
+> {
+  try {
+    const resp = await fetch(
+      `/api/bookings/${encodeURIComponent(params.bookingId)}/exit-payment/order`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${params.accessToken}`,
+        },
+        body: JSON.stringify({
+          ...(params.provider ? { provider: params.provider } : {}),
+          ...(params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : {}),
+        }),
+      }
+    );
+    const json = (await resp.json().catch(() => null)) as {
+      ok: boolean;
+      data?: {
+        paymentId: string;
+        orderId: string;
+        provider: string;
+        amount: number;
+        currency: string;
+        status: string;
+      };
+      error?: { code?: string; message?: string };
+    } | null;
+    if (!resp.ok || !json || !json.ok || !json.data) {
+      return failResult(
+        resp.status === 403 ? 'PERMISSION_DENIED' : resp.status === 409 ? 'CONFLICT' : 'UNKNOWN_ERROR',
+        json?.error?.message || 'Unable to create exit balance payment order.',
+        'supabase',
+        json?.error?.code
+      );
+    }
+    return okResult(json.data);
+  } catch {
+    return failResult('UNKNOWN_ERROR', 'Unable to reach payment order service.', 'supabase');
+  }
+}
+
+export async function recordExitCashSettlementViaServer(params: {
+  bookingId: string;
+  receivedAmount: number;
+  notes?: string;
+  accessToken: string;
+}): Promise<
+  ServiceResult<{
+    bookingId: string;
+    bookingReference: string;
+    exitSettlementStatus: string;
+    collectedAmount: number;
+    transactionReference: string;
+    settledAt: string;
+    recordedByUserId: string;
+    summary: ExitSettlementSummaryDTO | null;
+  }>
+> {
+  if (!Number.isFinite(params.receivedAmount) || params.receivedAmount <= 0) {
+    return createValidationError('Enter the exact positive cash amount received.');
+  }
+  try {
+    const resp = await fetch(
+      `/api/bookings/${encodeURIComponent(params.bookingId)}/exit-cash-settlement`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${params.accessToken}`,
+        },
+        body: JSON.stringify({
+          receivedAmount: params.receivedAmount,
+          ...(params.notes?.trim() ? { notes: params.notes.trim() } : {}),
+        }),
+      }
+    );
+    const json = (await resp.json().catch(() => null)) as {
+      ok: boolean;
+      data?: {
+        bookingId: string;
+        bookingReference: string;
+        exitSettlementStatus: string;
+        collectedAmount: number;
+        transactionReference: string;
+        settledAt: string;
+        recordedByUserId: string;
+        summary: ExitSettlementSummaryDTO | null;
+      };
+      error?: { code?: string; message?: string };
+    } | null;
+    if (!resp.ok || !json || !json.ok || !json.data) {
+      return failResult(
+        resp.status === 403 ? 'PERMISSION_DENIED' : resp.status === 409 ? 'CONFLICT' : 'VALIDATION_ERROR',
+        json?.error?.message || 'Cash settlement recording failed.',
+        'supabase',
+        json?.error?.code
+      );
+    }
+    return okResult(json.data);
+  } catch {
+    return failResult('UNKNOWN_ERROR', 'Unable to reach cash settlement service.', 'supabase');
+  }
+}
+
+export async function recordCashLedgerAdjustmentViaServer(params: {
+  bookingId: string;
+  adjustmentType: 'correction' | 'partial_refund' | 'refund' | 'dispute';
+  adjustedAmount: number;
+  reason: string;
+  accessToken: string;
+}): Promise<
+  ServiceResult<{
+    adjustmentId: string;
+    deltaAmount: number;
+    transactionReference: string;
+  }>
+> {
+  if (params.reason.trim().length < 5) {
+    return createValidationError('Please enter a written reason (minimum 5 characters).');
+  }
+  try {
+    const resp = await fetch(
+      `/api/bookings/${encodeURIComponent(params.bookingId)}/cash-adjustment`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${params.accessToken}`,
+        },
+        body: JSON.stringify({
+          adjustmentType: params.adjustmentType,
+          adjustedAmount: params.adjustedAmount,
+          reason: params.reason.trim(),
+        }),
+      }
+    );
+    const json = (await resp.json().catch(() => null)) as {
+      ok: boolean;
+      data?: {
+        adjustmentId: string;
+        deltaAmount: number;
+        transactionReference: string;
+      };
+      error?: { code?: string; message?: string };
+    } | null;
+    if (!resp.ok || !json || !json.ok || !json.data) {
+      return failResult(
+        resp.status === 403 ? 'PERMISSION_DENIED' : 'VALIDATION_ERROR',
+        json?.error?.message || 'Cash adjustment failed.',
+        'supabase',
+        json?.error?.code
+      );
+    }
+    return okResult(json.data);
+  } catch {
+    return failResult('UNKNOWN_ERROR', 'Unable to reach cash adjustment service.', 'supabase');
   }
 }

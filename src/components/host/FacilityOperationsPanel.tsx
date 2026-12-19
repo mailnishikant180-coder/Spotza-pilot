@@ -16,10 +16,18 @@ import {
   Modal,
   Select,
 } from '@/src/components';
+import {
+  computeDisplayExitAmounts,
+  ExitSettlementSummaryBlock,
+} from '@/src/components/shared/ExitSettlementSummaryBlock';
 import { formatCurrency as formatCurrencyStrict } from '@/src/pages/driver/utils/parkingFilters';
 import {
   buildOccupancySummary,
   gateOperationsService,
+  getSupabaseClient,
+  recordCashLedgerAdjustmentViaServer,
+  recordExitCashSettlementViaServer,
+  verifyGateOtpViaServer,
   type AuthorizedFacilityBundle,
   type BookingRecord,
   type GateActionType,
@@ -74,6 +82,17 @@ export function FacilityOperationsPanel({
     readonly ManualBypassAuditRow[]
   >([]);
 
+  const [cashBooking, setCashBooking] = useState<BookingRecord | null>(null);
+  const [cashReceivedInput, setCashReceivedInput] = useState('');
+  const [cashNotesInput, setCashNotesInput] = useState('');
+  const [isSubmittingCash, setIsSubmittingCash] = useState(false);
+
+  const [adjustBooking, setAdjustBooking] = useState<BookingRecord | null>(null);
+  const [adjustType, setAdjustType] = useState<'correction' | 'partial_refund' | 'refund' | 'dispute'>('correction');
+  const [adjustAmountInput, setAdjustAmountInput] = useState('');
+  const [adjustReasonInput, setAdjustReasonInput] = useState('');
+  const [isSubmittingAdjust, setIsSubmittingAdjust] = useState(false);
+
   const listingIds = useMemo(() => bundles.map((b) => b.listing.id), [bundles]);
   const titleByListingId = useMemo(() => {
     const map = new Map<string, string>();
@@ -118,10 +137,27 @@ export function FacilityOperationsPanel({
     setBusyBookingId(booking.id);
     setOpFeedback(null);
 
-    const res = await gateOperationsService.verifyGateOtp({
+    const supabase = getSupabaseClient();
+    const accessToken = supabase
+      ? (await supabase.auth.getSession()).data.session?.access_token ?? ''
+      : '';
+
+    if (!accessToken) {
+      setBusyBookingId(null);
+      setOpFeedback({
+        variant: 'error',
+        message: 'Active authenticated session required to verify gate OTP.',
+      });
+      return;
+    }
+
+    // Official Driver-to-Operator workflow: operator submits driver-shared OTP to /api/gate/otp/verify.
+    const res = await verifyGateOtpViaServer({
       bookingId: booking.id,
+      facilityId: booking.listingId,
       actionType,
       otp: code,
+      accessToken,
     });
 
     setBusyBookingId(null);
@@ -149,18 +185,100 @@ export function FacilityOperationsPanel({
     await onBookingUpdated();
   };
 
-  const handleMarkCashCollected = async (booking: BookingRecord) => {
-    setBusyBookingId(booking.id);
+  const openCashSettlementModal = (booking: BookingRecord) => {
+    // Never mark cash as received on open; operator must explicitly enter & confirm amount.
+    setCashBooking(booking);
+    setCashReceivedInput('');
+    setCashNotesInput('');
+  };
+
+  const handleSubmitCashSettlement = async () => {
+    if (!cashBooking) return;
+    const numericAmount = Number(cashReceivedInput);
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+      setOpFeedback({
+        variant: 'error',
+        message: 'Enter the exact positive cash amount received from the driver.',
+      });
+      return;
+    }
+
+    const supabase = getSupabaseClient();
+    const accessToken = supabase
+      ? (await supabase.auth.getSession()).data.session?.access_token ?? ''
+      : '';
+    if (!accessToken) {
+      setOpFeedback({
+        variant: 'error',
+        message: 'Active authenticated operator session required to record cash settlement.',
+      });
+      return;
+    }
+
+    setIsSubmittingCash(true);
     setOpFeedback(null);
-    const res = await gateOperationsService.markCashPaymentCollected(booking.id);
-    setBusyBookingId(null);
+    const res = await recordExitCashSettlementViaServer({
+      bookingId: cashBooking.id,
+      receivedAmount: numericAmount,
+      notes: cashNotesInput,
+      accessToken,
+    });
+    setIsSubmittingCash(false);
+
     if (!res.ok) {
       setOpFeedback({ variant: 'error', message: res.error.message });
       return;
     }
+
+    setCashBooking(null);
     setOpFeedback({
       variant: 'success',
-      message: `Cash payment marked collected for ${booking.bookingReference}.`,
+      message: `Cash settlement confirmed (${formatCurrency(
+        res.data.collectedAmount,
+        cashBooking.currency
+      )}) · Ref ${res.data.transactionReference} · Status ${res.data.exitSettlementStatus}.`,
+    });
+    await onBookingUpdated();
+  };
+
+  const openAdjustModal = (booking: BookingRecord) => {
+    setAdjustBooking(booking);
+    setAdjustType('correction');
+    setAdjustAmountInput('');
+    setAdjustReasonInput('');
+  };
+
+  const handleSubmitCashAdjustment = async () => {
+    if (!adjustBooking) return;
+    const numericAmount = Number(adjustAmountInput);
+    const supabase = getSupabaseClient();
+    const accessToken = supabase
+      ? (await supabase.auth.getSession()).data.session?.access_token ?? ''
+      : '';
+    if (!accessToken) {
+      setOpFeedback({
+        variant: 'error',
+        message: 'Active authenticated owner session required to record cash adjustments.',
+      });
+      return;
+    }
+    setIsSubmittingAdjust(true);
+    const res = await recordCashLedgerAdjustmentViaServer({
+      bookingId: adjustBooking.id,
+      adjustmentType: adjustType,
+      adjustedAmount: numericAmount,
+      reason: adjustReasonInput,
+      accessToken,
+    });
+    setIsSubmittingAdjust(false);
+    if (!res.ok) {
+      setOpFeedback({ variant: 'error', message: res.error.message });
+      return;
+    }
+    setAdjustBooking(null);
+    setOpFeedback({
+      variant: 'info',
+      message: `Auditable cash adjustment recorded (${res.data.transactionReference}).`,
     });
     await onBookingUpdated();
   };
@@ -282,10 +400,14 @@ export function FacilityOperationsPanel({
               allowManage && booking.bookingStatus === 'confirmed';
             const canVerifyExit =
               allowManage && booking.bookingStatus === 'active';
+            const displayAmounts = computeDisplayExitAmounts(booking);
             const needsCashCollection =
               allowManage &&
               (booking.cashPaymentStatus === 'cash_due' ||
-                booking.paymentStatus === 'cash_pending');
+                booking.paymentStatus === 'cash_pending' ||
+                (Boolean(booking.exitVerifiedAt) && displayAmounts.amountDue > 0));
+            const canRecordCashAdjustment =
+              allowManage && booking.cashPaymentStatus === 'paid_cash';
             const isBusy = busyBookingId === booking.id;
 
             return (
@@ -352,8 +474,8 @@ export function FacilityOperationsPanel({
                           <Input
                             label={
                               canVerifyEntry
-                                ? '4-Digit Entry OTP'
-                                : '4-Digit Exit OTP'
+                                ? '4-Digit Entry OTP (shared by driver)'
+                                : '4-Digit Exit OTP (shared by driver)'
                             }
                             placeholder="1234"
                             maxLength={4}
@@ -399,19 +521,37 @@ export function FacilityOperationsPanel({
                     </div>
                   )}
 
+                  {(booking.exitVerifiedAt ||
+                    (booking.exitSettlementStatus && booking.exitSettlementStatus !== 'not_started') ||
+                    (booking.extraTimeCharge ?? 0) > 0) && (
+                    <ExitSettlementSummaryBlock booking={booking} compact />
+                  )}
+
                   {needsCashCollection && (
-                    <div className="flex items-center justify-between rounded-xl border border-amber-300 bg-amber-50 px-3 py-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2">
                       <span className="font-semibold text-amber-900">
-                        Pay-at-Facility Cash Due
+                        Balance Due: {formatCurrency(displayAmounts.amountDue, booking.currency)}
                       </span>
                       <Button
                         variant="outline"
                         size="sm"
                         isLoading={isBusy}
                         leftIcon={<Banknote className="h-3.5 w-3.5" />}
-                        onClick={() => void handleMarkCashCollected(booking)}
+                        onClick={() => openCashSettlementModal(booking)}
                       >
-                        Mark Cash Collected
+                        Record Cash Received
+                      </Button>
+                    </div>
+                  )}
+
+                  {canRecordCashAdjustment && (
+                    <div className="flex justify-end">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => openAdjustModal(booking)}
+                      >
+                        Cash Adjustment / Refund
                       </Button>
                     </div>
                   )}
@@ -544,6 +684,113 @@ export function FacilityOperationsPanel({
             onChange={(e) => setBypassNotes(e.target.value)}
           />
         </div>
+      </Modal>
+
+      <Modal
+        isOpen={Boolean(cashBooking)}
+        onClose={() => setCashBooking(null)}
+        title="Record Cash Payment Received"
+        description={
+          cashBooking
+            ? `Enter the exact cash amount handed over by the driver for ${cashBooking.bookingReference}. Opening this dialog never records payment automatically.`
+            : undefined
+        }
+        footer={
+          <>
+            <Button variant="outline" size="sm" onClick={() => setCashBooking(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              isLoading={isSubmittingCash}
+              onClick={() => void handleSubmitCashSettlement()}
+            >
+              Confirm Cash Settlement
+            </Button>
+          </>
+        }
+      >
+        {cashBooking && (
+          <div className="space-y-3">
+            <ExitSettlementSummaryBlock booking={cashBooking} compact />
+            <Input
+              label={`Exact Cash Amount Received (${cashBooking.currency}) *`}
+              type="number"
+              step="0.01"
+              min="0.01"
+              placeholder={String(computeDisplayExitAmounts(cashBooking).amountDue.toFixed(2))}
+              value={cashReceivedInput}
+              onChange={(e) => setCashReceivedInput(e.target.value)}
+            />
+            <Input
+              label="Operator Cash Receipt Notes (Optional)"
+              placeholder="e.g. Verified currency note count at gate 2"
+              value={cashNotesInput}
+              onChange={(e) => setCashNotesInput(e.target.value)}
+            />
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        isOpen={Boolean(adjustBooking)}
+        onClose={() => setAdjustBooking(null)}
+        title="Auditable Cash Adjustment / Refund"
+        description={
+          adjustBooking
+            ? `Facility owner ledger adjustment for ${adjustBooking.bookingReference}. All changes are permanently logged.`
+            : undefined
+        }
+        footer={
+          <>
+            <Button variant="outline" size="sm" onClick={() => setAdjustBooking(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              isLoading={isSubmittingAdjust}
+              onClick={() => void handleSubmitCashAdjustment()}
+            >
+              Record Adjustment
+            </Button>
+          </>
+        }
+      >
+        {adjustBooking && (
+          <div className="space-y-3">
+            <Select
+              label="Adjustment Type *"
+              options={[
+                { value: 'correction', label: 'Ledger Correction' },
+                { value: 'partial_refund', label: 'Partial Cash Refund' },
+                { value: 'refund', label: 'Full Cash Refund' },
+                { value: 'dispute', label: 'Flag Disputed Collection' },
+              ]}
+              value={adjustType}
+              onChange={(e) =>
+                setAdjustType(
+                  e.target.value as 'correction' | 'partial_refund' | 'refund' | 'dispute'
+                )
+              }
+            />
+            <Input
+              label={`Amount (${adjustBooking.currency}) *`}
+              type="number"
+              step="0.01"
+              min="0"
+              value={adjustAmountInput}
+              onChange={(e) => setAdjustAmountInput(e.target.value)}
+            />
+            <Input
+              label="Written Audit Reason (min 5 chars) *"
+              placeholder="Explain the correction or refund justification"
+              value={adjustReasonInput}
+              onChange={(e) => setAdjustReasonInput(e.target.value)}
+            />
+          </div>
+        )}
       </Modal>
     </div>
   );
