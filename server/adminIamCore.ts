@@ -14,6 +14,22 @@ import {
   isValidAdminScopeType,
   isValidAdminTier,
 } from '../src/constants/permissions.ts';
+import {
+  evaluateAdminMfaPolicy,
+  extractVerifiedJwtMfaClaims,
+  type JwtMfaClaims,
+} from './adminMfa.ts';
+import {
+  buildSanitizedAuthEvent,
+  type AuthEventInput,
+} from './authEventLogger.ts';
+
+export interface AdminAuthPolicyOptions {
+  requireMfa?: boolean;
+  requireRecentReauth?: boolean;
+  reauthMaxAgeSeconds?: number;
+  nowSeconds?: number;
+}
 
 export interface AdminAccountDbRecord {
   id: string;
@@ -143,6 +159,16 @@ export interface AdminIamStore {
     actionType?: string;
     limit?: number;
   }): Promise<Array<Record<string, unknown>>>;
+  insertAuthEventLog?(event: ReturnType<typeof buildSanitizedAuthEvent>): Promise<void>;
+}
+
+async function emitAuthEvent(store: AdminIamStore, input: AuthEventInput): Promise<void> {
+  if (!store.insertAuthEventLog) return;
+  try {
+    await store.insertAuthEventLog(buildSanitizedAuthEvent(input));
+  } catch {
+    // Non-fatal: audit trail must never crash auth denial path
+  }
 }
 
 export interface ServerIamEnv {
@@ -326,7 +352,8 @@ export function normalizeAndValidateAssignments(
 export async function authenticateAdminActor(
   store: AdminIamStore,
   authorizationHeader: string | undefined,
-  requestContext: Record<string, unknown> = {}
+  requestContext: Record<string, unknown> = {},
+  options: AdminAuthPolicyOptions = {}
 ): Promise<
   | { ok: true; actor: AuthenticatedAdminActor }
   | { ok: false; response: HandlerResponse<never> }
@@ -430,6 +457,16 @@ export async function authenticateAdminActor(
     !Number.isFinite(metaSessionVersion) ||
     metaSessionVersion < account.session_version
   ) {
+    await emitAuthEvent(store, {
+      eventType: 'admin_session_revoked',
+      outcome: 'blocked',
+      severity: 'warning',
+      actorUserId: authUser.id,
+      actorEmail: account.admin_email,
+      reasonCode: 'STALE_SESSION_REVOKED',
+      clientIp: typeof requestContext.clientIp === 'string' ? requestContext.clientIp : null,
+      userAgent: typeof requestContext.userAgent === 'string' ? requestContext.userAgent : null,
+    });
     return {
       ok: false,
       response: fail(
@@ -438,6 +475,51 @@ export async function authenticateAdminActor(
         'Your admin session has been invalidated after a privilege or status change. Sign in again.'
       ),
     };
+  }
+
+  const isProdRuntime =
+    typeof process !== 'undefined' &&
+    (process.env?.NODE_ENV || '').trim().toLowerCase() === 'production';
+  const enforceMfa = options.requireMfa === true || isProdRuntime;
+
+  if (enforceMfa) {
+    const metaClaims = authUser.app_metadata as Record<string, unknown> | undefined;
+    const jwtClaims: JwtMfaClaims = extractVerifiedJwtMfaClaims(token);
+    const mergedClaims: JwtMfaClaims = {
+      aal:
+        jwtClaims.aal ??
+        (metaClaims?.aal === 'aal2'
+          ? 'aal2'
+          : metaClaims?.aal === 'aal1'
+            ? 'aal1'
+            : null),
+      amr: jwtClaims.amr,
+      authTimeSeconds:
+        jwtClaims.authTimeSeconds ??
+        (typeof metaClaims?.auth_time === 'number' ? metaClaims.auth_time : null),
+    };
+    const mfaResult = evaluateAdminMfaPolicy(mergedClaims, {
+      requireAdminMfa: true,
+      requireRecentReauth: Boolean(options.requireRecentReauth),
+      reauthMaxAgeSeconds: options.reauthMaxAgeSeconds,
+      nowSeconds: options.nowSeconds,
+    });
+    if (!mfaResult.ok) {
+      await emitAuthEvent(store, {
+        eventType: mfaResult.code === 'REAUTH_REQUIRED' ? 'admin_reauth_required' : 'admin_mfa_required',
+        outcome: 'blocked',
+        severity: 'warning',
+        actorUserId: authUser.id,
+        actorEmail: account.admin_email,
+        reasonCode: mfaResult.code,
+        clientIp: typeof requestContext.clientIp === 'string' ? requestContext.clientIp : null,
+        userAgent: typeof requestContext.userAgent === 'string' ? requestContext.userAgent : null,
+      });
+      return {
+        ok: false,
+        response: fail(403, mfaResult.code, mfaResult.message),
+      };
+    }
   }
 
   const assignments = await store.listPermissionAssignmentsByAdminId(account.id);

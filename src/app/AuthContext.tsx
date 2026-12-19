@@ -18,12 +18,13 @@ import {
   getProfileByUserId,
   getPublicMapProviderSetting,
   getRolesByUserId,
-  isSupabaseConfigured,
   restoreSupabaseAuthSession,
   signOutSupabaseAuth,
   subscribeToSupabaseAuthChanges,
+  submitRoleApprovalRequest,
   updateProfileByUserId,
   upsertOwnProfile,
+  validateSupabaseConfig,
   type AdminMapProviderSetting,
   type ServiceResult,
 } from '@/src/services';
@@ -145,11 +146,16 @@ export interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const isLiveBackend = isSupabaseConfigured();
-  const isDemoMode = !isLiveBackend;
+  const backendConfig = validateSupabaseConfig();
+  const isLiveBackend = backendConfig.isConfigured;
+  const isDemoMode = backendConfig.isDemoMode;
 
   const [authStatus, setAuthStatus] = useState<AuthEntryStatus>(() =>
-    isLiveBackend ? 'checking' : readSessionPreviewAuthStatus()
+    isLiveBackend
+      ? 'checking'
+      : isDemoMode
+        ? readSessionPreviewAuthStatus()
+        : 'logged-out'
   );
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [liveProfile, setLiveProfile] = useState<ProfileRow | null>(null);
@@ -264,6 +270,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!resolvedRoles.includes('driver')) {
         resolvedRoles = ['driver', ...resolvedRoles];
       }
+    }
+
+    if (
+      resolvedProfile &&
+      (resolvedProfile.account_status === 'suspended' ||
+        resolvedProfile.account_status === 'deactivated')
+    ) {
+      setLiveProfile(resolvedProfile);
+      setEnabledRoles([]);
+      setAdminIamAccount(null);
+      setAdminPermissionAssignments([]);
+      setAdminAccessBlockedReason('ACCOUNT_SUSPENDED');
+      setAuthStatus('logged-out');
+      await signOutSupabaseAuth();
+      return;
     }
 
     setLiveProfile(resolvedProfile);
@@ -497,10 +518,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         };
       }
 
+      const dbRole = mapUiRoleToDbRole(role) as Exclude<DbUserRole, 'admin'>;
       const res = await assignUserRole({
         user_id: authUser.id,
-        role: mapUiRoleToDbRole(role) as Exclude<DbUserRole, 'admin'>,
+        role: dbRole,
       });
+
+      if (
+        !res.ok &&
+        res.error.details === 'ROLE_APPROVAL_REQUIRED' &&
+        (dbRole === 'individual_owner' || dbRole === 'business_partner')
+      ) {
+        const approvalRes = await submitRoleApprovalRequest({
+          userId: authUser.id,
+          requestedRole: dbRole,
+        });
+        return {
+          ok: false,
+          source: 'supabase',
+          error: {
+            code: approvalRes.ok ? 'PERMISSION_DENIED' : approvalRes.error.code,
+            details: approvalRes.ok ? 'ROLE_APPROVAL_PENDING' : approvalRes.error.details,
+            message: approvalRes.ok
+              ? `Your request for ${role.replace('-', ' ')} access has been submitted for administrator approval.`
+              : approvalRes.error.message,
+          },
+        };
+      }
 
       if (res.ok) {
         await loadLiveAccountContext(authUser);

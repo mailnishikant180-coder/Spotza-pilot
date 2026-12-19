@@ -50,6 +50,7 @@ Desktop.ini
 *service-account*.json
 .credentials*
 
-# Workspace internals
+# Workspace internals & local backup archives
 .aistudio/
+SPOTZA-*-BACKUP.zip
 

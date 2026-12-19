@@ -546,3 +546,99 @@ export class SupabaseGateOperationsAdapter implements GateOperationsPort {
 
 export const gateOperationsService: GateOperationsPort =
   new SupabaseGateOperationsAdapter();
+
+export async function issueDriverGateOtpsViaServer(params: {
+  bookingId: string;
+  accessToken: string;
+  reissue?: boolean;
+}): Promise<
+  ServiceResult<{
+    bookingId: string;
+    entryOtp: string | null;
+    exitOtp: string;
+    entryExpiresAt: string;
+    exitExpiresAt: string;
+    qrEntryToken: string | null;
+    qrExitToken: string;
+  }>
+> {
+  if (!params.bookingId.trim() || !params.accessToken.trim()) {
+    return createValidationError('Booking ID and authenticated session token are required.');
+  }
+  const endpoint = params.reissue ? '/api/gate/otp/reissue' : '/api/gate/otp/issue';
+  try {
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${params.accessToken}`,
+      },
+      body: JSON.stringify({ bookingId: params.bookingId }),
+    });
+    const json = (await resp.json()) as {
+      ok: boolean;
+      data?: {
+        bookingId: string;
+        entryOtp: string | null;
+        exitOtp: string;
+        entryExpiresAt: string;
+        exitExpiresAt: string;
+        qrEntryToken: string | null;
+        qrExitToken: string;
+      };
+      error?: { code?: string; message?: string };
+    };
+    if (!resp.ok || !json.ok || !json.data) {
+      return failResult(
+        resp.status === 403 ? 'PERMISSION_DENIED' : 'CONFLICT',
+        json.error?.message || 'Unable to issue gate OTPs.',
+        'supabase',
+        json.error?.code
+      );
+    }
+    return okResult(json.data);
+  } catch {
+    return failResult('UNKNOWN_ERROR', 'Unable to reach gate OTP service.', 'supabase');
+  }
+}
+
+export async function verifyGateOtpViaServer(params: {
+  bookingId: string;
+  actionType: GateActionType;
+  otp: string;
+  accessToken: string;
+}): Promise<ServiceResult<VerifyGateOtpResult>> {
+  if (!validate4DigitOtpFormat(params.otp)) {
+    return createValidationError('Gate OTP must be a 4-digit numeric code.');
+  }
+  try {
+    const resp = await fetch('/api/gate/otp/verify', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${params.accessToken}`,
+      },
+      body: JSON.stringify({
+        bookingId: params.bookingId,
+        actionType: params.actionType,
+        otp: params.otp.trim(),
+      }),
+    });
+    const json = (await resp.json()) as {
+      ok: boolean;
+      data?: VerifyGateOtpResult;
+      error?: { code?: string; message?: string };
+    };
+    if (!resp.ok || !json.ok || !json.data) {
+      return failResult(
+        resp.status === 403 ? 'PERMISSION_DENIED' : resp.status === 423 ? 'CONFLICT' : 'VALIDATION_ERROR',
+        json.error?.message || 'Gate OTP verification failed.',
+        'supabase',
+        json.error?.code
+      );
+    }
+    return okResult(json.data);
+  } catch {
+    return failResult('UNKNOWN_ERROR', 'Unable to reach gate verification service.', 'supabase');
+  }
+}

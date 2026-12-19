@@ -31,21 +31,20 @@ function resolveAllowedOrigin(req: Request): string {
   const configured = (Deno.env.get('SPOTZA_ALLOWED_ORIGINS') ?? '')
     .split(',')
     .map((o) => o.trim())
-    .filter(Boolean);
+    .filter((o) => o.length > 0 && o !== '*');
   const requestOrigin = req.headers.get('origin')?.trim() ?? '';
 
   if (configured.length === 0) {
-    // Default to matching Supabase project origin when explicit allowlist is unset
-    if (requestOrigin && SUPABASE_URL && requestOrigin.startsWith(new URL(SUPABASE_URL).origin)) {
+    if (requestOrigin && SUPABASE_URL && requestOrigin === new URL(SUPABASE_URL).origin) {
       return requestOrigin;
     }
-    return SUPABASE_URL ? new URL(SUPABASE_URL).origin : 'null';
+    return 'null';
   }
 
   if (requestOrigin && configured.includes(requestOrigin)) {
     return requestOrigin;
   }
-  return configured[0] ?? 'null';
+  return 'null';
 }
 
 function buildCorsHeaders(req: Request): Record<string, string> {
@@ -124,7 +123,8 @@ serve(async (req: Request) => {
     }
 
     if (action === 'context' && req.method === 'GET') {
-      const authResult = await authenticateAdminActor(store, authHeader, ctx);
+      const requireMfa = (Deno.env.get('SPOTZA_REQUIRE_ADMIN_MFA') ?? 'true').toLowerCase() !== 'false';
+      const authResult = await authenticateAdminActor(store, authHeader, ctx, { requireMfa });
       if (!authResult.ok) {
         return jsonResponse(req, authResult.response.status, authResult.response.body);
       }
@@ -177,13 +177,12 @@ serve(async (req: Request) => {
         message: `Unsupported IAM action: ${action}`,
       },
     });
-  } catch (err) {
+  } catch {
     return jsonResponse(req, 500, {
       ok: false,
       error: {
         code: 'INTERNAL_ERROR',
-        message:
-          err instanceof Error ? err.message : 'Unexpected Edge Function error.',
+        message: 'An unexpected server error occurred. Please try again later.',
       },
     });
   }

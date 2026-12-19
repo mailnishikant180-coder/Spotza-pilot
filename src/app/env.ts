@@ -29,6 +29,7 @@ export interface PublicEnvConfig {
   mapboxAccessToken: string | null;
   supabaseUrl: string | null;
   supabaseAnonKey: string | null;
+  allowDemoMode: boolean;
 }
 
 function getEnvRaw(name: string): string | undefined {
@@ -46,7 +47,11 @@ export const env: PublicEnvConfig = {
   appEnv:
     getEnvRaw('VITE_APP_ENV') || getEnvRaw('MODE') || 'development',
   isDevelopment: Boolean(import.meta.env?.DEV || process.env.NODE_ENV !== 'production'),
-  isProduction: Boolean(import.meta.env?.PROD || process.env.NODE_ENV === 'production'),
+  isProduction: Boolean(
+    import.meta.env?.PROD ||
+      process.env.NODE_ENV === 'production' ||
+      (getEnvRaw('VITE_APP_ENV') || '').trim().toLowerCase() === 'production'
+  ),
   geocodingEndpoint: normalizeEnvValue(getEnvRaw('VITE_GEOCODING_ENDPOINT')),
   mapProvider: normalizeMapProvider(getEnvRaw('VITE_MAP_PROVIDER')),
   googleMapsApiKey: normalizeEnvValue(getEnvRaw('VITE_GOOGLE_MAPS_API_KEY')),
@@ -55,4 +60,5 @@ export const env: PublicEnvConfig = {
   supabaseAnonKey:
     normalizeEnvValue(getEnvRaw('VITE_SUPABASE_PUBLISHABLE_KEY')) ||
     normalizeEnvValue(getEnvRaw('VITE_SUPABASE_ANON_KEY')),
+  allowDemoMode: (getEnvRaw('VITE_ALLOW_DEMO_MODE') || '').trim().toLowerCase() === 'true',
 };

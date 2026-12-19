@@ -427,3 +427,57 @@ export async function updateAdminStatusClient(
     body: input,
   });
 }
+
+export interface AdminMfaStatusResult {
+  mfaRequired: boolean;
+  currentAal: 'aal1' | 'aal2';
+  verifiedForPrivilegedOps: boolean;
+}
+
+export interface AdminAuditIntegrityResult {
+  verification: {
+    ok: boolean;
+    checkedCount: number;
+    brokenAtId: string | null;
+    latestSequenceNo: number | null;
+    latestEntryHash: string | null;
+    reason: string | null;
+  };
+  externalAnchor: {
+    anchoredAt: string;
+    anchorDigest: string;
+    verified: boolean;
+    note: string;
+  };
+}
+
+export async function getAdminMfaStatusClient(): Promise<ServiceResult<AdminMfaStatusResult>> {
+  return callServerIamApi<AdminMfaStatusResult>('/mfa/status', { method: 'GET' });
+}
+
+export async function generateAdminRecoveryCodesClient(): Promise<
+  ServiceResult<{ batchId: string; recoveryCodes: string[]; warning: string }>
+> {
+  return callServerIamApi<{ batchId: string; recoveryCodes: string[]; warning: string }>(
+    '/mfa/recovery-codes',
+    { method: 'POST' }
+  );
+}
+
+export async function verifyAdminRecoveryCodeClient(
+  code: string
+): Promise<ServiceResult<{ verified: boolean; singleUseConsumed: boolean }>> {
+  if (!code.trim()) return createValidationError('Recovery code is required.');
+  return callServerIamApi<{ verified: boolean; singleUseConsumed: boolean }>(
+    '/mfa/verify-recovery',
+    { method: 'POST', body: { code: code.trim() } }
+  );
+}
+
+export async function checkAdminAuditIntegrityClient(): Promise<
+  ServiceResult<AdminAuditIntegrityResult>
+> {
+  return callServerIamApi<AdminAuditIntegrityResult>('/audit-logs/integrity', {
+    method: 'GET',
+  });
+}

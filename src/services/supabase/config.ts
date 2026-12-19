@@ -3,6 +3,7 @@ import { env } from '@/src/app/env';
 export type BackendConnectionStatus =
   | 'connected_configured'
   | 'demo_mode_unconfigured'
+  | 'auth_unavailable'
   | 'invalid_config';
 
 export interface SupabaseConfigValidation {
@@ -44,22 +45,61 @@ function isLikelyServiceRoleKey(key: string): boolean {
   }
 }
 
-/**
- * Validates public Supabase environment configuration without throwing during
- * app startup so SPOTZA cleanly preserves Demo Mode when unconfigured.
- */
-export function validateSupabaseConfig(): SupabaseConfigValidation {
-  const url = env.supabaseUrl;
-  const anonKey = env.supabaseAnonKey;
-  const missingKeys: ('VITE_SUPABASE_URL' | 'VITE_SUPABASE_PUBLISHABLE_KEY' | 'VITE_SUPABASE_ANON_KEY')[] = [];
+export interface DemoModePolicyInput {
+  isProduction: boolean;
+  allowDemoMode: boolean;
+}
 
+/**
+ * Pure policy check: Demo Mode is permitted ONLY in non-production environments
+ * when explicitly enabled via VITE_ALLOW_DEMO_MODE=true. Production always fails closed.
+ */
+export function isDemoModePermitted(policy: DemoModePolicyInput): boolean {
+  return !policy.isProduction && policy.allowDemoMode === true;
+}
+
+/**
+ * Validates public Supabase environment configuration.
+ * Fails closed (`auth_unavailable`, `isDemoMode: false`) in production or whenever
+ * Demo Mode is not explicitly authorized.
+ */
+export function validateSupabaseConfig(
+  override?: Partial<{
+    url: string | null;
+    anonKey: string | null;
+    isProduction: boolean;
+    allowDemoMode: boolean;
+  }>
+): SupabaseConfigValidation {
+  const url = override?.url !== undefined ? override.url : env.supabaseUrl;
+  const anonKey = override?.anonKey !== undefined ? override.anonKey : env.supabaseAnonKey;
+  const isProd = override?.isProduction ?? env.isProduction;
+  const allowDemo = override?.allowDemoMode ?? env.allowDemoMode;
+  const demoAllowed = isDemoModePermitted({ isProduction: isProd, allowDemoMode: allowDemo });
+
+  const missingKeys: ('VITE_SUPABASE_URL' | 'VITE_SUPABASE_PUBLISHABLE_KEY' | 'VITE_SUPABASE_ANON_KEY')[] = [];
   if (!url) missingKeys.push('VITE_SUPABASE_URL');
   if (!anonKey) missingKeys.push('VITE_SUPABASE_PUBLISHABLE_KEY');
 
   if (missingKeys.length > 0) {
+    if (!demoAllowed) {
+      return {
+        status: 'auth_unavailable',
+        isConfigured: false,
+        isDemoMode: false,
+        url: null,
+        anonKey: null,
+        missingKeys,
+        validationError:
+          'Authentication service is not configured. Protected operations are disabled.',
+        statusMessage:
+          'Authentication unavailable (fail-closed). Configure Supabase credentials before launching.',
+      };
+    }
+
     const validationError = `Missing Supabase environment configuration: ${missingKeys.join(
       ', '
-    )}. SPOTZA is running in isolated Demo Mode. Configure these variables in .env.local for live backend connectivity.`;
+    )}. SPOTZA is running in explicitly authorized isolated Demo Mode.`;
 
     if (env.isDevelopment && !hasLoggedDevWarning) {
       hasLoggedDevWarning = true;
@@ -75,7 +115,7 @@ export function validateSupabaseConfig(): SupabaseConfigValidation {
       missingKeys,
       validationError,
       statusMessage:
-        'Demo Mode active (Supabase credentials not configured; database writes are disabled).',
+        'Isolated Demo Mode active (explicitly authorized in non-production; database writes disabled).',
     };
   }
 
@@ -89,13 +129,14 @@ export function validateSupabaseConfig(): SupabaseConfigValidation {
     return {
       status: 'invalid_config',
       isConfigured: false,
-      isDemoMode: true,
+      isDemoMode: demoAllowed,
       url: null,
       anonKey: null,
       missingKeys: [],
       validationError,
-      statusMessage:
-        'Invalid Supabase URL configuration; running safely in Demo Mode.',
+      statusMessage: demoAllowed
+        ? 'Invalid Supabase URL configuration; running safely in isolated Demo Mode.'
+        : 'Invalid authentication service configuration; access blocked.',
     };
   }
 
@@ -109,13 +150,13 @@ export function validateSupabaseConfig(): SupabaseConfigValidation {
     return {
       status: 'invalid_config',
       isConfigured: false,
-      isDemoMode: true,
+      isDemoMode: false,
       url: null,
       anonKey: null,
       missingKeys: [],
       validationError,
       statusMessage:
-        'Privileged key rejected in browser environment; running safely in Demo Mode.',
+        'Privileged key rejected in browser environment; authentication disabled.',
     };
   }
 

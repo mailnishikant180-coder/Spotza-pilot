@@ -8,9 +8,14 @@ declare module 'bun:test' {
     toBeGreaterThan(expected: number): void;
     toBeLessThanOrEqual(expected: number): void;
     toBeNull(): void;
+    toMatch(expected: RegExp | string): void;
+    toHaveLength(expected: number): void;
+    toThrow(expected?: RegExp | string): void;
     not: {
       toContain(expected: unknown): void;
       toBe(expected: unknown): void;
+      toBeNull(): void;
+      toMatch(expected: RegExp | string): void;
     };
   };
 }

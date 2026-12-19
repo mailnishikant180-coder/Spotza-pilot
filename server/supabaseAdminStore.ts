@@ -442,5 +442,12 @@ export function createSupabaseAdminIamStore(
       if (error) throw new Error(error.message);
       return (data ?? []) as Array<Record<string, unknown>>;
     },
+
+    async insertAuthEventLog(event) {
+      const { error } = await supabaseAdmin.from('auth_event_logs').insert(event);
+      if (error) {
+        console.warn('[SPOTZA Auth Event] Failed to record auth event:', error.message);
+      }
+    },
   };
 }

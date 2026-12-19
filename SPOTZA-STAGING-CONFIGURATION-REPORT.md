@@ -22,7 +22,7 @@ The application reads public environment variables exclusively via `src/app/env.
 - `VITE_APP_NAME="SPOTZA"`
 - `VITE_APP_ENV="development"`
 - `VITE_SUPABASE_URL="https://wumrqjhmgotibmtwrypt.supabase.co"`
-- `VITE_SUPABASE_ANON_KEY="sb_publishable_uguu7h0W43Rz9vdhAqDvVA_LE8MCVL7"` (or `VITE_SUPABASE_PUBLISHABLE_KEY`)
+- `VITE_SUPABASE_ANON_KEY="<REDACTED_ROTATED_KEY>"` (or `VITE_SUPABASE_PUBLISHABLE_KEY` — note: prior key redacted during System 01 secret hygiene audit)
 - `VITE_MAP_PROVIDER="none"`
 
 ---

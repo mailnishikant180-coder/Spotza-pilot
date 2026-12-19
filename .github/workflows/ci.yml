@@ -1,0 +1,48 @@
+name: SPOTZA CI & Security Checks
+
+on:
+  push:
+    branches: [main, 'release/**']
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Typecheck, Security Tests, Audit & Build
+    runs-on: ubuntu-latest
+    env:
+      NODE_ENV: test
+      SPOTZA_REQUIRE_ADMIN_MFA: 'true'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies (frozen lockfile)
+        run: bun install --frozen-lockfile
+
+      - name: TypeScript typecheck
+        run: bun run typecheck
+
+      - name: Lint check
+        run: bun run lint
+
+      - name: Run full test suite
+        run: bun test
+
+      - name: Run System 01 security test suite
+        run: bun run test:security
+
+      - name: Dependency security audit
+        run: bun audit
+
+      - name: Production frontend build
+        run: bun run build

@@ -18,6 +18,9 @@ import {
   type ServiceResult,
 } from '../supabase/serviceUtils';
 
+export const SAFE_STAFF_BOOKING_COLUMNS =
+  'id,booking_reference,driver_user_id,listing_id,parking_space_id,vehicle_id,ev_charger_id,requires_ev_charging,start_datetime,end_datetime,vehicle_category,booking_duration_mode,base_amount,ev_charging_amount,service_fee_amount,tax_amount,total_amount,currency,booking_status,payment_status,payment_sub_status,refund_status,payment_method,cancellation_reason,expires_at,otp_attempts,otp_locked_until,cash_payment_status,entry_verified_at,exit_verified_at,chargeable_overtime_minutes,extra_time_charge,created_at,updated_at';
+
 export interface BookingCreationParams {
   /** Optional consistency check only; server & service always derive identity from active Supabase auth session. */
   driverUserId?: string;
@@ -414,9 +417,10 @@ export const bookingService = {
       return resolved.failure;
     }
 
+    // Security: NEVER select entry_otp or exit_otp in owner/staff/gatekeeper queries.
     const { data, error } = await resolved.client
       .from('bookings')
-      .select('*')
+      .select(SAFE_STAFF_BOOKING_COLUMNS)
       .in('listing_id', [...listingIds])
       .order('start_datetime', { ascending: false });
 
@@ -450,8 +454,8 @@ export const bookingService = {
       paymentMethod: b.payment_method ?? undefined,
       cancellationReason: b.cancellation_reason ?? null,
       expiresAt: b.expires_at ?? null,
-      entryOtp: b.entry_otp ?? null,
-      exitOtp: b.exit_otp ?? null,
+      entryOtp: null,
+      exitOtp: null,
       otpAttempts: Number(b.otp_attempts ?? 0),
       otpLockedUntil: b.otp_locked_until ?? null,
       cashPaymentStatus: b.cash_payment_status ?? 'not_cash',
